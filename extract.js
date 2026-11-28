@@ -192,3 +192,79 @@ export function analyseVenueState(state, requestedDate, movieMatch) {
       : 'cinema has shows this date, but not this movie (yet)'
   };
 }
+
+// --- TicketNew cinema pages ---------------------------------------------------
+//
+// Some cinemas (Vettri, Chromepet) are not on BookMyShow at all, only on
+// TicketNew. A TicketNew cinema page
+// (ticketnew.com/movies/<city>/<slug>-c/<id>?fromdate=YYYY-MM-DD) honours the
+// requested date: a date with nothing scheduled yet shows "No shows playing at
+// the moment" rather than falling back to today. A date that is bookable gets
+// a chip in the date strip (an <a> whose href carries fromdate=<that date>).
+//
+// The listing is read from the page's rendered text (innerText), between the
+// cinema's details and "Nearby Cinemas". Everything after that - including a
+// city-wide "Now Showing" rail that lists Doomsday as "Bookings Open" whether
+// or not THIS cinema has it - is ignored, or it would raise a false alert.
+
+const TN_TIME = /^\d{1,2}:\d{2}\s*[AP]M$/i;
+const TN_RATING = /^(U|UA|A|S)(\d{1,2}\+)?\s*\|/i;
+
+/**
+ * @param html        page.content() of a TicketNew cinema page
+ * @param text        document.body.innerText of the same page
+ * @param requestedIso "YYYY-MM-DD" date that was requested
+ * @param movieMatch  case-insensitive substring of the movie title
+ */
+export function analyseTicketnewVenue(html, text, requestedIso, movieMatch) {
+  const h1 = /<h1[^>]*>([\s\S]*?)<\/h1>/i.exec(html || '');
+  const venueName = h1 ? h1[1].replace(/<[^>]+>/g, '').trim() || null : null;
+
+  const all = String(text || '');
+  const end = all.search(/Nearby Cinemas/i);
+  const startAt = venueName ? all.indexOf(venueName) : -1;
+  if (end === -1 || startAt === -1 || startAt > end) {
+    return { ok: false, reason: 'TicketNew cinema page layout not recognised' };
+  }
+  const main = all.slice(startAt, end);
+  const base = { ok: true, venueName, formats: [] };
+
+  if (/No shows playing/i.test(main)) {
+    return { ...base, onSale: false, note: 'no shows listed at this cinema for this date yet' };
+  }
+
+  const lines = main.split('\n').map((l) => l.trim()).filter(Boolean);
+  if (!lines.some((l) => TN_TIME.test(l))) {
+    return { ok: false, reason: 'TicketNew page shows neither showtimes nor "No shows playing"' };
+  }
+
+  // A listing for some other day must never count as the watched date.
+  if (!new RegExp(`fromdate=${requestedIso}(?![\\d-])`).test(html)) {
+    return { ...base, onSale: false,
+      note: `date not in this cinema's date strip yet (requested ${requestedIso})` };
+  }
+
+  const want = norm(movieMatch);
+  const formats = [];
+  for (let i = 0; i < lines.length; i++) {
+    // A movie card starts with its title line, followed by "UA16+ | Tamil".
+    if (!TN_RATING.test(lines[i + 1] || '') || !norm(lines[i]).includes(want)) continue;
+    const times = [];
+    for (let j = i + 2; j < lines.length; j++) {
+      if (TN_RATING.test(lines[j + 1] || '')) break;          // next movie's title
+      if (TN_TIME.test(lines[j])) times.push(lines[j].toUpperCase());
+    }
+    if (times.length) {
+      formats.push({ name: lines[i], language: lines[i + 1].split('|')[1]?.trim(), times });
+    }
+  }
+
+  return {
+    ...base,
+    onSale: formats.length > 0,
+    formats,
+    note: formats.length > 0
+      ? `ON SALE - ${formats.map((f) => f.name).join(', ')}`
+      : 'cinema has shows this date, but not this movie (yet)'
+  };
+}

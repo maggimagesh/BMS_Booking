@@ -6,7 +6,9 @@ import {
   probeClientHints, fixAcceptLanguage, actHuman, rand
 } from './stealth.js';
 import { buildProfile, describeProfile } from './fingerprint.js';
-import { extractInitialState, analyseState, analyseVenueState } from './extract.js';
+import {
+  extractInitialState, analyseState, analyseVenueState, analyseTicketnewVenue
+} from './extract.js';
 
 // The event code in this URL is the IMAX 2D event (the-odyssey-imax-2d), so a
 // date going on sale on this page is IMAX going on sale.
@@ -21,8 +23,11 @@ const BASE_URL = (process.env.TARGET_URL_BASE ||
 // MOVIE_NAME is matched case-insensitively against the titles listed there,
 // so "doomsday" catches every language and format of Avengers: Doomsday.
 // When VENUE_URLS is set, TARGET_URL_BASE is ignored.
+// TicketNew cinema pages work too, for cinemas not on BookMyShow, e.g.
+//   https://ticketnew.com/movies/thiruvallur/vettri-theatres-rgb-laser-chrompet-chennai-c/4891
 const VENUE_URLS = (process.env.VENUE_URLS || '')
-  .split(',').map((s) => s.trim().replace(/\/+$/, '').replace(/\/\d{8}$/, ''))
+  .split(',').map((s) => s.trim().replace(/[?#].*$/, '').replace(/\/+$/, '')
+    .replace(/\/\d{8}$/, ''))
   .filter(Boolean);
 const MOVIE_NAME = (process.env.MOVIE_NAME || '').trim();
 
@@ -308,6 +313,7 @@ async function fetchPage(url = BASE_URL) {
       await actHuman(page, profile);
 
       const html = await page.content();
+      const text = await page.innerText('body').catch(() => '');
       const block = classifyBlock(status, html);
 
       if (block) {
@@ -325,7 +331,7 @@ async function fetchPage(url = BASE_URL) {
 
       console.log(`   loaded ok (HTTP ${status}, ${html.length} bytes)`);
       await browser.close();
-      return { blocked: false, html };
+      return { blocked: false, html, text };
     } catch (e) {
       console.log(`   error: ${e.message}`);
       await dumpDebug(page, `error-attempt${attempt}`).catch(() => {});
@@ -443,7 +449,11 @@ async function main() {
 
 // --- venue mode -------------------------------------------------------------
 
-const venueLabel = (url) => url.split('/buytickets/')[0].split('/').pop();
+const isTicketnew = (url) => /^https?:\/\/(www\.)?ticketnew\.com\//i.test(url);
+const venueLabel = (url) => isTicketnew(url)
+  ? url.split('/').slice(-2, -1)[0].replace(/-c$/, '')
+  : url.split('/buytickets/')[0].split('/').pop();
+const isoDate = (d) => d.toISOString().slice(0, 10);
 
 /**
  * One page load per (cinema, date). Every pair is checked even if an earlier
@@ -461,7 +471,8 @@ async function runVenueMode(state, watchDates) {
   for (const venueUrl of VENUE_URLS) {
     for (const d of watchDates) {
       const dateCode = urlDate(d);
-      const url = `${venueUrl}/${dateCode}`;
+      const tn = isTicketnew(venueUrl);
+      const url = tn ? `${venueUrl}?fromdate=${isoDate(d)}` : `${venueUrl}/${dateCode}`;
       if (!first) await new Promise((r) => setTimeout(r, rand(4000, 9000)));
       first = false;
 
@@ -469,14 +480,19 @@ async function runVenueMode(state, watchDates) {
       const fetched = await fetchPage(url);
       if (fetched.blocked) { failures.push(`${venueLabel(venueUrl)}: ${fetched.reason}`); continue; }
 
-      const parsed = extractInitialState(fetched.html);
-      const r = parsed ? analyseVenueState(parsed, dateCode, MOVIE_NAME)
-                       : { ok: false, reason: 'window.__INITIAL_STATE__ not found' };
+      let r;
+      if (tn) {
+        r = analyseTicketnewVenue(fetched.html, fetched.text, isoDate(d), MOVIE_NAME);
+      } else {
+        const parsed = extractInitialState(fetched.html);
+        r = parsed ? analyseVenueState(parsed, dateCode, MOVIE_NAME)
+                   : { ok: false, reason: 'window.__INITIAL_STATE__ not found' };
+      }
       if (!r.ok) { failures.push(`${venueLabel(venueUrl)}: ${r.reason}`); continue; }
 
       const venue = r.venueName || venueLabel(venueUrl);
       const label = humanDate(d);
-      const key = `${venueUrl.split('/').pop()}:${dateCode}`;
+      const key = `${tn ? 'TN' : ''}${venueUrl.split('/').pop()}:${dateCode}`;
       console.log(`${venue} - ${label} -> ${r.note}`);
       for (const f of r.formats) {
         console.log(`   ${f.name}: ${f.times.join(', ')}`);

@@ -98,16 +98,22 @@ Set these repository variables:
 | ---------- | ----- |
 | VENUE_URLS | Cinema buytickets URLs, comma-separated, **no trailing date**. |
 | MOVIE_NAME | Part of the movie title, matched case-insensitively, e.g. doomsday. |
-| WATCH_DATES| The dates you want, e.g. 2026-12-18,2026-12-19. |
+| WATCH_DATES| The dates you want, e.g. 2026-12-17,2026-12-18. |
 
 To find a cinema URL, open BookMyShow, pick your city, open **Cinemas**, select
 the cinema, and copy the address up to the venue code. For example:
 
 ~~~
-VENUE_URLS=https://in.bookmyshow.com/cinemas/chennai/rakki-cinemas-omr-kelambakkam/buytickets/RAKK,https://in.bookmyshow.com/cinemas/chennai/<vettri-slug>/buytickets/<CODE>
+VENUE_URLS=https://in.bookmyshow.com/cinemas/chennai/rakki-cinemas-omr-kelambakkam/buytickets/RAKK,https://ticketnew.com/movies/thiruvallur/vettri-theatres-rgb-laser-chrompet-chennai-c/4891
 MOVIE_NAME=doomsday
-WATCH_DATES=2026-12-18
+WATCH_DATES=2026-12-17
 ~~~
+
+Cinemas that are not on BookMyShow can be listed by their TicketNew cinema
+page instead (as Vettri, Chromepet is above): copy the address from
+ticketnew.com up to the cinema id, without `?fromdate=`. The checker loads it
+with `?fromdate=<date>` and reads only that cinema's own listing, not the
+city-wide "Now Showing" rail further down the page.
 
 When VENUE_URLS is set, TARGET_URL_BASE is ignored. You get one email per
 cinema per date, listing the languages, formats and show times found. Each run

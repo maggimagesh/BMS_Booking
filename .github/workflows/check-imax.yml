@@ -1,5 +1,5 @@
-# Watches BookMyShow for Avengers: Doomsday bookings opening at the cinemas in
-# VENUE_URLS on 17 Dec 2026 (venue mode). The Odyssey IMAX movie-page check is
+# Watches for Avengers: Doomsday bookings opening at Rakki (BookMyShow) and
+# Vettri (TicketNew), or the cinemas in VENUE_URLS, on 17 Dec 2026 (venue mode). The Odyssey IMAX movie-page check is
 # no longer run from here. The file name stays the same so external triggers
 # (cron-job.org) keep working.
 name: Check IMAX Availability
@@ -94,8 +94,10 @@ jobs:
           # Venue mode only (see README): each listed cinema is checked for
           # MOVIE_NAME. TARGET_URL_BASE (the Odyssey IMAX page) is deliberately
           # not passed, and VENUE_URLS always has a value, so the Odyssey check
-          # never runs. Repo variables VENUE_URLS / MOVIE_NAME override these.
-          VENUE_URLS: ${{ vars.VENUE_URLS || 'https://in.bookmyshow.com/cinemas/chennai/rakki-cinemas-omr-kelambakkam/buytickets/RAKK' }}
+          # never runs. Rakki is read from BookMyShow, Vettri (not on
+          # BookMyShow) from TicketNew. Repo variables VENUE_URLS / MOVIE_NAME
+          # override these.
+          VENUE_URLS: ${{ vars.VENUE_URLS || 'https://in.bookmyshow.com/cinemas/chennai/rakki-cinemas-omr-kelambakkam/buytickets/RAKK,https://ticketnew.com/movies/thiruvallur/vettri-theatres-rgb-laser-chrompet-chennai-c/4891' }}
           MOVIE_NAME: ${{ vars.MOVIE_NAME || 'doomsday' }}
           # Scheduled runs have no inputs, so they fall through to the repo
           # variables (Settings -> Secrets and variables -> Actions -> Variables).
