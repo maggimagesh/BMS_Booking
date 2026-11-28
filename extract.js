@@ -218,11 +218,12 @@ const TN_RATING = /^(U|UA|A|S)(\d{1,2}\+)?\s*\|/i;
  */
 export function analyseTicketnewVenue(html, text, requestedIso, movieMatch) {
   const h1 = /<h1[^>]*>([\s\S]*?)<\/h1>/i.exec(html || '');
-  // Plain text only: drop tags, then any stray angle brackets, so the name can
-  // never carry markup into an alert email.
-  const venueName = h1
-    ? h1[1].replace(/<[^>]*>/g, '').replace(/[<>]/g, '').trim() || null
-    : null;
+  // The heading is plain text on TicketNew. Anything with markup in it is not
+  // the layout this reads, so it is rejected rather than stripped - the name
+  // then can never carry markup into an alert email.
+  const rawName = h1 ? h1[1].trim() : '';
+  const venueName = rawName && !/[<>]/.test(rawName)
+    ? rawName.replace(/&amp;/g, '&') : null;
 
   const all = String(text || '');
   const end = all.search(/Nearby Cinemas/i);
