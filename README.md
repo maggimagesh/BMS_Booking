@@ -1,324 +1,238 @@
-# BookMyShow IMAX Availability Checker
+# Movie Booking Alert
 
-I built this to avoid repeatedly refreshing BookMyShow while waiting for tickets
-to open. It watches a chosen movie, city, and format page, then emails me when
-one of the dates I care about becomes bookable.
+Get an email the moment a movie opens for booking at the theatres you care about.
 
-It is a notification tool only. It does not log in, reserve seats, add anything
-to a cart, or complete a booking.
+You tell it three things: the **movie**, the **date**, and the **theatres**. Every
+hour it looks at those theatres' pages on BookMyShow, TicketNew or District. As
+soon as the movie has shows you can book on your date, it emails you the show
+times and a link to book.
 
-## How it works
+It only watches and emails. It never logs in, picks seats or pays for anything.
+You book the tickets yourself.
 
-On each run, the checker opens the BookMyShow buytickets page for the event I
-configured. It reads the page's server-rendered state and checks the availability
-status of the relevant dates. By default, it watches the next two Mondays in
-India time (IST).
+---
 
-When a watched date opens:
+## What you need
 
-- it sends an EmailJS email with a direct BookMyShow link;
-- it records that alert in state.json, so the same date is not emailed again;
-- if the date later disappears, its alert is re-armed.
+All of these are free:
 
-The workflow also detects when it cannot reliably read the page (for example, a
-Cloudflare block or a page-layout change). After three consecutive failed runs,
-it sends a separate failure email and uploads the returned HTML and screenshot
-as a GitHub Actions artifact.
+- A **GitHub** account (github.com). This is where the checker runs.
+- A **Firecrawl** account (firecrawl.dev). This reads the ticket pages for the checker.
+- An **EmailJS** account (emailjs.com). This sends the alert emails.
 
-The checker makes one BookMyShow page request per run. Please keep the cadence
-reasonable and comply with BookMyShow's terms and policies.
+Setting it up takes about 20 minutes, once. After that, changing the movie,
+date or theatres takes a minute and needs no code.
 
-## Use your own copy
+---
 
-1. Fork this repository, or clone it into a repository you control.
-2. Keep .github/workflows/check-imax.yml; it is the GitHub Actions runner.
-3. Configure EmailJS and repository settings as described below.
-4. Run the **Check IMAX Availability** workflow once manually and verify that
-   you receive the test result in the Actions log.
+## Step 1: Make your own copy
 
-For GitHub Actions, open **Settings → Actions → General** and allow workflows
-to have **Read and write permissions**. The workflow needs this to commit the
-updated state.json file after each run. Without it, the checker can run but
-will forget which alerts it has already sent.
+1. Sign in to GitHub and open this project's page.
+2. Click **Fork** (top right), then **Create fork**. You now have your own copy.
+3. In your copy, open the **Actions** tab. If GitHub asks, click
+   **I understand my workflows, go ahead and enable them**.
+4. Open **Settings → Actions → General**. Under **Workflow permissions**, choose
+   **Read and write permissions** and click **Save**. The checker needs this to
+   remember which alerts it has already sent, so you don't get the same email
+   every hour.
 
-## Configure the movie, city, format, and dates
+> **Where are "Settings"?** Every page below starts from your copy of the
+> project on GitHub. **Settings** is the last tab along the top. Inside it,
+> **Secrets and variables → Actions** is in the menu on the left.
 
-### Find the target URL
+---
 
-Open the exact BookMyShow listing you want to watch and copy its buytickets
-URL. It must contain the correct city and event code, for example:
+## Step 2: Choose the movie, date and theatres
 
-~~~
-https://in.bookmyshow.com/movies/chennai/example-film/buytickets/ET01234567
-~~~
+Open **Settings → Secrets and variables → Actions**, click the **Variables**
+tab, then **New repository variable**. Add these three, one at a time. The
+**Name** must be typed exactly as shown.
 
-Use the URL **without a trailing date**. The event code is format-specific, so
-the 2D, IMAX, 3D, and other listings for the same film may have different URLs.
-Choose the listing for the format you actually want.
+| Name | What to put in it | Example |
+| ---- | ----------------- | ------- |
+| `MOVIE_NAME` | The movie's name, or a distinctive part of it. Capital letters and punctuation don't matter. | `the big movie` |
+| `WATCH_DATES` | The date you want to watch it. For more than one date, separate them with commas. Write the date as year-month-day or day-month-year. | `2026-12-17` or `17-12-2026` |
+| `THEATRE_LINKS` | The web address of each theatre's page (see below). For more than one theatre, separate them with commas or put each on its own line. | `https://in.bookmyshow.com/cinemas/chennai/some-theatre/buytickets/ABCD` |
 
-### Repository variables
+### How to get a theatre's link
 
-In GitHub, go to **Settings → Secrets and variables → Actions → Variables** and
-add the following values.
+Use the theatre's own page, not the movie's page. You can mix sites, for
+example one theatre from BookMyShow and another from District.
 
-| Variable        | Required | Value |
-| --------------- | -------- | ----- |
-| TARGET_URL_BASE | Yes      | The buytickets URL found above, with no trailing date. |
-| WATCH_DATES     | No       | Specific dates to watch, comma-separated: 2026-08-15,2026-08-22. This overrides the weekday settings. |
-| WATCH_WEEKDAY   | No       | Weekday to watch, such as monday or friday. Names and 0–6 (0 is Sunday) work. Default: monday. |
-| DATES_TO_CHECK  | No       | Number of upcoming matching weekdays to watch. Default: 2. |
-| STOP            | No       | A non-empty value pauses every run. Delete the variable to resume; STOP=0 also pauses it. |
+- **BookMyShow:** open bookmyshow.com, pick your city, open **Cinemas**, click
+  the theatre, and copy the address from your browser's address bar. It looks like
+  `https://in.bookmyshow.com/cinemas/<city>/<theatre>/buytickets/<CODE>`.
+- **TicketNew:** open ticketnew.com, search for the theatre, click it, and copy
+  the address. It looks like
+  `https://ticketnew.com/movies/<city>/<theatre>-c/<number>`.
+- **District:** open district.in, go to **Movies**, search for the theatre,
+  click it, and copy the address. It looks like
+  `https://www.district.in/movies/<theatre>-CD<number>`.
 
-Use either WATCH_DATES or the weekday settings:
+It's fine if the copied address has a date or extra text after a `?` at the
+end. The checker removes them. If a link is wrong, for example a movie's page
+instead of a theatre's, the run log tells you which link and why, and that
+theatre is skipped.
 
-~~~
-# Watch the next two Fridays
-WATCH_WEEKDAY=friday
-DATES_TO_CHECK=2
-
-# Or watch only these exact dates
-WATCH_DATES=2026-08-15,2026-08-22
-~~~
+> **Variables or secrets?** Use **Variables**. You can see and edit them
+> later, and they show up in the run log. Secrets with the same names also
+> work, but GitHub hides secret values everywhere, even in the log.
 
-BookMyShow generally exposes only a short booking window. A future date may
-correctly show as unavailable until it enters that window.
+To **change** the movie, date or theatres later, go back to the **Variables**
+tab, click the pencil next to the one you want to change, edit it, and save.
+The next check uses the new values.
 
-## Watch specific cinemas for a movie (venue mode)
+---
 
-Use this when you care about *where*, not just *when*: for example, "tell me
-when Avengers: Doomsday opens at Rakki Cinemas, Kelambakkam and Vettri,
-Chromepet". Instead of a movie page, the checker loads each cinema's own
-BookMyShow page for each watched date and looks for the movie in its list.
-Cinema pages list every language and format, so you do not need to pick an
-event code.
-
-Set these repository variables:
-
-| Variable   | Value |
-| ---------- | ----- |
-| VENUE_URLS | Cinema buytickets URLs, comma-separated, **no trailing date**. |
-| MOVIE_NAME | Part of the movie title, matched case-insensitively, e.g. doomsday. |
-| WATCH_DATES| The dates you want, e.g. 2026-12-17,2026-12-18. |
-
-To find a cinema URL, open BookMyShow, pick your city, open **Cinemas**, select
-the cinema, and copy the address up to the venue code. For example:
-
-~~~
-VENUE_URLS=https://in.bookmyshow.com/cinemas/chennai/rakki-cinemas-omr-kelambakkam/buytickets/RAKK,https://ticketnew.com/movies/thiruvallur/vettri-theatres-rgb-laser-chrompet-chennai-c/4891
-MOVIE_NAME=doomsday
-WATCH_DATES=2026-12-17
-~~~
-
-Cinemas that are not on BookMyShow can be listed by their TicketNew cinema
-page instead (as Vettri, Chromepet is above): copy the address from
-ticketnew.com up to the cinema id, without `?fromdate=`. The checker loads it
-with `?fromdate=<date>` and reads only that cinema's own listing, not the
-city-wide "Now Showing" rail further down the page.
-
-When VENUE_URLS is set, TARGET_URL_BASE is ignored. You get one email per
-cinema per date, listing the languages, formats and show times found. Each run
-makes one request per cinema per date, so keep both lists short.
-
-If BookMyShow has no shows yet for a requested date at that cinema, it serves
-today's list instead; the checker detects that and reports "date not open at
-this cinema yet" rather than a false alert.
-
-TicketNew sometimes lists a show before it sells tickets for it, with "No
-tickets are available for this show" under the time. Those shows do not count
-as open.
-
-### Read the pages through Firecrawl (recommended on GitHub Actions)
-
-BookMyShow and TicketNew refuse GitHub's runners with HTTP 403, whatever the
-browser looks like. With a FIRECRAWL_API_KEY secret set, venue mode fetches
-each cinema page through [Firecrawl](https://www.firecrawl.dev)'s scrape API
-instead, from Firecrawl's servers, and reads the markdown it returns. No
-browser is started, and the browser download step is skipped.
-
-1. Sign up at firecrawl.dev and copy your API key (it starts with `fc-`).
-2. In GitHub, open **Settings → Secrets and variables → Actions → Secrets →
-   New repository secret**, name it `FIRECRAWL_API_KEY`, and paste the key.
-
-Each page costs 1 Firecrawl credit, so a run costs one credit per cinema per
-watched date. The free plan has 1,000 credits a month: two cinemas and one
-date, checked hourly, is 48 a day. Every extra trigger (cron-job.org, manual
-runs) spends credits too. A failed Firecrawl call counts as a failed run, so
-the "checker is blocked" email still covers running out of credits.
-
-Without the secret, the checker uses the local browser as before.
-
-## Configure email alerts with EmailJS
-
-EmailJS delivers both the ticket-open alert and the checker-failure alert.
-
-1. Create an account at [EmailJS](https://www.emailjs.com/).
-2. Open **Email Services**, connect an email provider, and send its test email.
-3. In **Email Templates**, create two templates:
-   - a ticket-open template;
-   - a failure-warning template.
-4. In both templates set:
-   - **To Email** to {{to_email}};
-   - subject to {{subject}};
-   - message/body to {{message}}.
-5. On **Account → Security**, enable non-browser/API use and create or reveal a
-   private key. This project runs from Node.js on GitHub, not from a browser.
-
-EmailJS provides the values in its dashboard:
-
-| Value needed | Where to get it |
-| ------------ | --------------- |
-| Service ID   | Open **Email Services** and select the connected service. |
-| Template IDs | Open **Email Templates** and select each template. |
-| Public key   | **Account** page. |
-| Private key  | **Account → Security** after enabling private-key/API access. |
-
-The send request needs the service ID, template ID, public key, and template
-parameters; this is the EmailJS REST API contract. See the [EmailJS send API](https://www.emailjs.com/docs/rest-api/send/)
-and [EmailJS template guide](https://www.emailjs.com/docs/user-guide/creating-email-templates/)
-if the dashboard changes.
-
-### Repository secrets
-
-In GitHub, open **Settings → Secrets and variables → Actions → Secrets** and
-create these secrets. Do not commit any of them to .env, state.json, or the
-repository.
-
-| Secret                      | Required                | What to store |
-| --------------------------- | ----------------------- | ------------- |
-| TO_EMAIL                    | Yes                     | The email address that should receive alerts. |
-| EMAILJS_SERVICE_ID          | Yes                     | EmailJS service ID. |
-| EMAILJS_TEMPLATE_ID         | Yes                     | Ticket-open template ID. |
-| EMAILJS_FAILURE_TEMPLATE_ID | Yes, for failure emails | Failure-warning template ID. |
-| EMAILJS_PUBLIC_KEY          | Yes                     | EmailJS public key. |
-| EMAILJS_PRIVATE_KEY         | Yes                     | EmailJS private key. Keep this private. |
-| PROXY_URL                   | No                      | A residential proxy URL, such as http://user:password@host:port, only if BookMyShow blocks the runner IP. |
-| FIRECRAWL_API_KEY           | No, but recommended     | Firecrawl API key. Venue mode then reads pages through Firecrawl instead of a browser on the runner. See "Read the pages through Firecrawl". |
-
-TO_EMAIL is not a credential, but I still store it as a secret because the
-workflow reads it from the secrets store and it avoids exposing a personal email
-address in repository settings.
-
-## Run and verify GitHub Actions
-
-Go to **Actions → Check IMAX Availability → Run workflow**. Leave the inputs
-blank to use the repository variables, or use watch_dates for a one-off test.
-
-Check that the log shows the target URL, the watched dates, and a result for
-each date. If a run cannot read the page, download its **debug-artifacts**
-artifact from the workflow run before changing anything.
-
-The included schedule triggers at :02, :17, :32, and :47 of every hour. Runs
-are serialized so they cannot race while updating state.json.
-
-## If the GitHub Actions schedule is unreliable: trigger it with cron-job.org
-
-cron-job.org cannot run this Node.js project directly. Instead, it can call the
-GitHub API to start the existing workflow_dispatch workflow. GitHub then runs
-the project with the same repository variables, secrets, browser setup, and
-state handling.
-
-### 1. Prevent duplicate schedules
-
-If you are moving to cron-job.org permanently, remove or comment out only the
-schedule section in .github/workflows/check-imax.yml, while keeping
-workflow_dispatch. Commit and push that change. Do **not** disable the whole
-workflow: a disabled workflow cannot be started by the API.
-
-The trigger section should begin like this after the change:
-
-~~~yaml
-on:
-  workflow_dispatch:
-    inputs:
-      # keep the existing inputs below this line
-~~~
-
-If you leave the built-in schedule enabled, both schedulers can start runs. The
-workflow will serialize them and state prevents duplicate ticket emails, but it
-creates unnecessary requests and Actions usage.
-
-### 2. Create a narrowly scoped GitHub token
-
-In GitHub, open **Settings → Developer settings → Personal access tokens →
-Fine-grained tokens**.
-
-- Limit the token to this one repository.
-- Give it **Actions: Read and write** repository permission.
-- Set an expiry date and copy the token immediately.
-
-Store this token only in cron-job.org's request header. It is a credential: do
-not place it in the repository, GitHub variables, or the cron job URL. GitHub's
-[workflow dispatch API](https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event)
-requires Actions: write for a fine-grained token.
-
-### 3. Create the cron-job.org HTTP job
-
-In [cron-job.org](https://cron-job.org/), create a new job with these settings.
-Replace YOUR_OWNER, YOUR_REPOSITORY, and YOUR_BRANCH with your fork's values.
-YOUR_BRANCH is usually main or master.
-
-| Field          | Value |
-| -------------- | ----- |
-| Title          | BookMyShow availability checker |
-| URL            | https://api.github.com/repos/YOUR_OWNER/YOUR_REPOSITORY/actions/workflows/check-imax.yml/dispatches |
-| Request method | POST |
-| Request body   | {"ref":"YOUR_BRANCH"} |
-| Header         | Authorization: Bearer YOUR_FINE_GRAINED_TOKEN |
-| Header         | Accept: application/vnd.github+json |
-| Header         | Content-Type: application/json |
-| Schedule       | Every 15 minutes, preferably at minutes 02, 17, 32, and 47 |
-
-Enable failure notifications in cron-job.org as an extra signal that the GitHub
-API request itself failed. A successful dispatch normally returns a no-content
-response; the actual checker result will appear in the GitHub Actions run.
-
-cron-job.org supports custom HTTP methods, headers, and request bodies. Its
-[job setup documentation](https://docs.cron-job.org/creating-cron-jobs.html)
-and [REST API reference](https://docs.cron-job.org/rest-api.html) are useful if
-its UI changes.
-
-### 4. Test the external trigger
-
-Use cron-job.org's **Run now** option, then open the repository's **Actions**
-tab. A new **Check IMAX Availability** run should appear. If cron-job.org shows
-401 or 403, recreate the GitHub token, confirm its repository selection, and
-confirm it has **Actions: Read and write** permission.
-
-## Run it locally
-
-Local runs are useful for testing configuration before committing anything:
-
-~~~bash
-npm install
-npm run browsers
-cp .env.example .env
-# Fill in TARGET_URL_BASE and the EmailJS values in .env
-npm run check:local
-~~~
-
-.env is ignored by Git. Keep it that way.
-
-The local-only tuning values in .env.example are:
-
-| Variable              | Default | Purpose |
-| --------------------- | ------- | ------- |
-| MAX_ATTEMPTS          | 3       | Page-load attempts in a single local run. |
-| BLOCK_ALERT_THRESHOLD | 3       | Consecutive unreadable runs before a failure email. |
-| FINGERPRINT_SEED      | Random  | Replays a fingerprint printed in an earlier log for debugging. |
-
-The hosted workflow currently fixes the failure threshold at three and accepts a
-fingerprint seed only through the manual workflow input. Adding these names as
-repository variables will not change the hosted workflow.
-
-## Operational notes
-
-- state.json is intentionally committed by GitHub Actions. It holds the
-  notification history and consecutive-failure count; do not delete it unless
-  you deliberately want to reset those records.
-- Set STOP to any non-empty value to pause safely. It makes no BookMyShow
-  request and does not alter state.json.
-- If BookMyShow blocks a GitHub-hosted IP, PROXY_URL is the available
-  configuration escape hatch. It should be a legitimate proxy you are
-  authorized to use.
-- A CAPTCHA, an IP ban, or a BookMyShow page redesign can still prevent this
-  checker from working. Treat its failure email as a prompt to check manually.
+## Step 3: Add your Firecrawl key
+
+Ticket sites block GitHub's computers, so the checker reads the pages through
+Firecrawl instead.
+
+1. Sign up at **firecrawl.dev**.
+2. In your Firecrawl dashboard, find your **API key**. It starts with `fc-`. Copy it.
+3. In GitHub, open **Settings → Secrets and variables → Actions**, stay on
+   the **Secrets** tab, and click **New repository secret**.
+4. Name: `FIRECRAWL_API_KEY`. Secret: paste the key. Click **Add secret**.
+
+**How long the free plan lasts.** Firecrawl's free plan gives 1,000 credits a
+month. Each check of one theatre for one date uses 1 credit, and the checker
+runs every hour:
+
+| Theatres × dates | Credits a day | Free plan lasts about |
+| ---------------- | ------------- | --------------------- |
+| 1 | 24 | a whole month |
+| 2 | 48 | 3 weeks |
+| 3 | 72 | 2 weeks |
+| 4 | 96 | 10 days |
+
+Each manual run uses credits too. When the credits run out, checks fail and
+you get the "checker is blocked" email (see below). You can then wait for the
+monthly refill or buy more credits on Firecrawl.
+
+---
+
+## Step 4: Set up the emails
+
+### 4a. In EmailJS
+
+1. Sign up at **emailjs.com**.
+2. Open **Email Services → Add New Service**, choose your email provider (for
+   example Gmail), connect it, and send yourself the test email.
+3. Open **Email Templates → Create New Template**. In the template:
+   - set **To Email** to `{{to_email}}`
+   - set **Subject** to `{{subject}}`
+   - set the message body to `{{message}}`
+
+   Save it. This is your **alert template**.
+4. Create a second template the same way. This is your **warning template**,
+   for when the checker can't read the pages.
+5. Open **Account → Security** and turn on **API access for non-browser
+   applications**. On the same page, create a **Private Key**.
+
+### 4b. In GitHub
+
+Open **Settings → Secrets and variables → Actions**, stay on the **Secrets**
+tab, and add each of these with **New repository secret**:
+
+| Name | Where to find it |
+| ---- | ---------------- |
+| `TO_EMAIL` | The email address that should get the alerts. |
+| `EMAILJS_SERVICE_ID` | EmailJS → **Email Services** → your service → **Service ID**. |
+| `EMAILJS_TEMPLATE_ID` | EmailJS → **Email Templates** → the alert template → **Template ID**. |
+| `EMAILJS_FAILURE_TEMPLATE_ID` | The same, for the warning template. |
+| `EMAILJS_PUBLIC_KEY` | EmailJS → **Account** → **Public Key**. |
+| `EMAILJS_PRIVATE_KEY` | EmailJS → **Account → Security** → **Private Key**. |
+
+---
+
+## Step 5: Run it once to test
+
+1. Open the **Actions** tab and click **Check Movie Bookings** on the left.
+2. Click **Run workflow** (on the right), leave every box empty, and click the
+   green **Run workflow** button.
+3. Wait a minute, then click the run that appears and open **check**, then
+   **Check availability**.
+
+From now on it also runs by itself every hour. You don't need to do anything else.
+
+**Want to try a different movie or theatre just once?** Fill in the boxes in
+the **Run workflow** form. Those values are used for that one run only. Your
+saved settings stay the same, and the hourly checks keep using them.
+
+---
+
+## How to tell it's working
+
+The top of the log shows what it checked:
+
+```
+Watching:    Thursday, 17 December 2026  (pinned via WATCH_DATES)
+Movie:       "the big movie"
+Theatres:    2
+   1. BookMyShow: https://in.bookmyshow.com/cinemas/...
+   2. District: https://www.district.in/movies/...
+Page reader: Firecrawl (2 credits per check, about 48 a day when run hourly)
+Email:       set up
+```
+
+Then it shows one line for each theatre. These mean:
+
+| The log says | What it means |
+| ------------ | ------------- |
+| `ON SALE - ...` | **Bookings are open.** You get an email with the show times and a booking link. |
+| `date not open yet` / `date not in this cinema's date strip yet` | The theatre hasn't opened that date for booking yet. |
+| `no shows listed at this cinema for this date yet` | The theatre has nothing on that date yet. |
+| `cinema has shows this date, but not this movie (yet)` | The theatre is booking that date, but not for your movie. |
+| `movie listed for this date, but no tickets on sale yet` | The movie is on the schedule, but the site isn't selling tickets yet. You get no email until it does. |
+| `already emailed about this - not sending again` | Still open, and you were already told. |
+
+A green tick next to the run means it worked. A red cross means a page or link
+couldn't be read. The bottom of the log says which one and why. A line that
+says `Email: NOT SET UP` means one of the email secrets in Step 4 is missing.
+
+---
+
+## The emails you can get
+
+- **"OPEN - (movie) at (theatre), (date)"**: bookings are open. It lists the
+  show times and gives a link to book. You get **one** email per theatre per
+  date. If shows close and open again, you get another.
+- **"Movie booking checker is blocked"**: the checker failed to read the pages
+  3 checks in a row, so it can't tell you whether bookings are open. The usual
+  reasons are Firecrawl credits running out or a wrong theatre link. Open the
+  latest run in the **Actions** tab to see the reason, and check the theatres
+  yourself in the meantime. You get this email once, until checks work again.
+
+There are no "still not open" emails. If nothing is open, you hear nothing.
+
+---
+
+## Pausing or stopping it
+
+- **Pause:** add a variable named `STOP` with any value, for example `yes`.
+  Every check is skipped and no credits are used. Delete the variable to resume.
+- **Stop for good:** open **Actions → Check Movie Bookings**, click **⋯** (top
+  right), and choose **Disable workflow**.
+
+Remember to pause it after you've booked, so it doesn't keep using Firecrawl
+credits.
+
+---
+
+## Questions
+
+**My movie has a common word in its name.** Use more of the title in
+`MOVIE_NAME`, so it doesn't match a different movie.
+
+**Can I watch several dates?** Yes. Put them all in `WATCH_DATES`, separated
+by commas. Each extra date costs credits for every theatre (see the table in
+Step 3).
+
+**Does it work in any city?** Yes. The theatre link already includes the city.
+
+**Which sites are supported?** BookMyShow, TicketNew and District theatre pages.
+
+**Where are the technical details?** See [docs/ADVANCED.md](docs/ADVANCED.md)
+for how the checker decides a show is open, every setting it understands,
+running it on your own computer, and starting it from an outside scheduler.

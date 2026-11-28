@@ -8,8 +8,9 @@ import {
 import { buildProfile, describeProfile } from './fingerprint.js';
 import {
   extractInitialState, analyseState, analyseVenueState, analyseTicketnewVenue,
-  analyseTicketnewMarkdown, analyseBmsVenueMarkdown
+  analyseTicketnewMarkdown, analyseBmsVenueMarkdown, analyseDistrictMarkdown
 } from './extract.js';
+import { parseWatchDates, parseTheatreLinks, urlDate, movieKey } from './config.js';
 
 // The event code in this URL is the IMAX 2D event (the-odyssey-imax-2d), so a
 // date going on sale on this page is IMAX going on sale.
@@ -17,19 +18,16 @@ const BASE_URL = (process.env.TARGET_URL_BASE ||
   'https://in.bookmyshow.com/movies/chennai/the-odyssey/buytickets/ET00480917')
   .replace(/\/+$/, '');
 
-// Venue mode: watch specific cinemas for one movie instead of one movie page.
-// VENUE_URLS is a comma-separated list of BookMyShow cinema buytickets URLs
-// without a trailing date, e.g.
-//   https://in.bookmyshow.com/cinemas/chennai/rakki-cinemas-omr-kelambakkam/buytickets/RAKK
-// MOVIE_NAME is matched case-insensitively against the titles listed there,
-// so "doomsday" catches every language and format of Avengers: Doomsday.
+// Venue mode: watch specific theatres for one movie instead of one movie page.
+// VENUE_URLS holds theatre page links from BookMyShow, TicketNew or District,
+// separated by commas, spaces or new lines (the workflow fills it from the
+// THEATRE_LINKS setting). config.js tidies and checks each link; a link it
+// cannot use is reported as a failed page, so it is never silently skipped.
+// MOVIE_NAME is matched against the titles listed there, ignoring case and
+// punctuation, so part of the title catches every language and format.
 // When VENUE_URLS is set, TARGET_URL_BASE is ignored.
-// TicketNew cinema pages work too, for cinemas not on BookMyShow, e.g.
-//   https://ticketnew.com/movies/thiruvallur/vettri-theatres-rgb-laser-chrompet-chennai-c/4891
-const VENUE_URLS = (process.env.VENUE_URLS || '')
-  .split(',').map((s) => s.trim().replace(/[?#].*$/, '').replace(/\/+$/, '')
-    .replace(/\/\d{8}$/, ''))
-  .filter(Boolean);
+const VENUE_SPEC = (process.env.VENUE_URLS || '').trim();
+const { theatres: THEATRES, problems: LINK_PROBLEMS } = parseTheatreLinks(VENUE_SPEC);
 const MOVIE_NAME = (process.env.MOVIE_NAME || '').trim();
 
 // Firecrawl page reader (venue mode). BookMyShow and TicketNew refuse GitHub's
@@ -135,32 +133,6 @@ function nextWeekdays(weekday, count) {
   return out;
 }
 
-/**
- * Explicit dates from WATCH_DATES: comma-separated, YYYY-MM-DD or YYYYMMDD.
- *
- * Rejects rather than silently rounds a date that does not exist (a "31st" of
- * a 30-day month), because a typo here means the checker watches the wrong day
- * and never says so.
- */
-function parseWatchDates(spec) {
-  const out = spec.split(',').map((s) => s.trim()).filter(Boolean).map((s) => {
-    const m = /^(\d{4})-?(\d{2})-?(\d{2})$/.exec(s);
-    if (!m) throw new Error(`WATCH_DATES: not a YYYY-MM-DD date: "${s}"`);
-    const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
-    if (urlDate(d) !== `${m[1]}${m[2]}${m[3]}`) {
-      throw new Error(`WATCH_DATES: no such date: "${s}"`);
-    }
-    return d;
-  });
-  if (out.length === 0) throw new Error('WATCH_DATES is set but lists no dates');
-  return out.sort((a, b) => a - b);
-}
-
-const urlDate = (d) =>
-  `${d.getUTCFullYear()}` +
-  `${String(d.getUTCMonth() + 1).padStart(2, '0')}` +
-  `${String(d.getUTCDate()).padStart(2, '0')}`;
-
 const humanDate = (d) => d.toLocaleDateString('en-IN', {
   timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric'
 });
@@ -203,20 +175,20 @@ function workflowRunUrl() {
 async function notifyBlocked(runs, reason) {
   const runUrl = workflowRunUrl();
   const body = [
-    `The BookMyShow checker has failed to read the page on ${runs} runs in a row.`,
-    `It is not currently able to tell whether tickets have opened.`,
+    `The movie booking checker could not read the theatre pages on ${runs} checks in a row,`,
+    `so right now it cannot tell you whether bookings have opened.`,
     ``,
     `Last reason: ${reason}`,
     ``,
     runUrl ? `Check the workflow run: ${runUrl}` : `Check the workflow run in the Actions tab.`,
-    `The run's "debug-artifacts" download has a screenshot and the raw HTML of`,
-    `exactly what came back.`,
+    `The run's log says what went wrong for each theatre.`,
     ``,
-    `Meanwhile, check by hand: ${VENUE_URLS.length ? VENUE_URLS.join('\n  ') : BASE_URL}`
+    `Meanwhile, check by hand:`,
+    ...(THEATRES.length ? THEATRES.map((t) => `  ${t.url}`) : [`  ${BASE_URL}`])
   ].join('\n');
 
   try {
-    await sendEmail(TEMPLATE_FAILURE, `BookMyShow checker is blocked (${runs} runs)`, body);
+    await sendEmail(TEMPLATE_FAILURE, `Movie booking checker is blocked (${runs} checks)`, body);
     console.log('   failure email sent');
     return true;
   } catch (e) {
@@ -424,7 +396,7 @@ async function main() {
   }
   if (PROXY_URL) console.log('Using proxy from PROXY_URL');
 
-  if (VENUE_URLS.length) return runVenueMode(state, watchDates);
+  if (VENUE_SPEC) return runVenueMode(state, watchDates);
 
   console.log(`\nLoading ${BASE_URL}`);
   const fetched = await fetchPage();
@@ -495,31 +467,47 @@ async function main() {
 
 // --- venue mode -------------------------------------------------------------
 
-const isTicketnew = (url) => /^https?:\/\/(www\.)?ticketnew\.com\//i.test(url);
-const venueLabel = (url) => isTicketnew(url)
-  ? url.split('/').slice(-2, -1)[0].replace(/-c$/, '')
-  : url.split('/buytickets/')[0].split('/').pop();
+const SITE_NAMES = { bms: 'BookMyShow', tn: 'TicketNew', district: 'District' };
 const isoDate = (d) => d.toISOString().slice(0, 10);
 
+/** Email settings that are missing, so a run can say "you will not be emailed". */
+function missingEmailSettings() {
+  return ['TO_EMAIL', 'EMAILJS_SERVICE_ID', 'EMAILJS_TEMPLATE_ID',
+          'EMAILJS_PUBLIC_KEY', 'EMAILJS_PRIVATE_KEY']
+    .filter((k) => !(process.env[k] || '').trim());
+}
+
 /**
- * One page load per (cinema, date). Every pair is checked even if an earlier
- * one could not be read, so a block on one cinema never hides an opening at
- * the other; the run still counts as blind if any page failed.
+ * One page load per (theatre, date). Every pair is checked even if an earlier
+ * one could not be read, so a block on one theatre never hides an opening at
+ * another; the run still counts as failed if any page (or link) failed.
  */
 async function runVenueMode(state, watchDates) {
-  if (!MOVIE_NAME) throw new Error('VENUE_URLS is set but MOVIE_NAME is empty');
+  if (!MOVIE_NAME) {
+    throw new Error('MOVIE_NAME is empty. Add a MOVIE_NAME variable with part of the movie title.');
+  }
+  const pagesPerRun = THEATRES.length * watchDates.length;
+  const missingEmail = missingEmailSettings();
   console.log(`Movie:       "${MOVIE_NAME}"`);
-  console.log(`Cinemas:     ${VENUE_URLS.map(venueLabel).join(', ')}`);
-  console.log(`Page reader: ${FIRECRAWL_API_KEY ? 'Firecrawl API' : 'local browser (no FIRECRAWL_API_KEY)'}`);
+  console.log(`Theatres:    ${THEATRES.length}`);
+  THEATRES.forEach((t, i) => console.log(`   ${i + 1}. ${SITE_NAMES[t.site]}: ${t.url}`));
+  for (const p of LINK_PROBLEMS) console.log(`   SKIPPED: ${p}`);
+  console.log(`Page reader: ${FIRECRAWL_API_KEY
+    ? `Firecrawl (${pagesPerRun} credit${pagesPerRun === 1 ? '' : 's'} per check, ` +
+      `about ${pagesPerRun * 24} a day when run hourly)`
+    : 'local browser (no FIRECRAWL_API_KEY; GitHub runs are usually blocked this way)'}`);
+  console.log(missingEmail.length
+    ? `Email:       NOT SET UP - missing ${missingEmail.join(', ')}. You will not get an email.`
+    : 'Email:       set up');
 
-  const failures = [];
+  const failures = LINK_PROBLEMS.map((p) => `theatre link skipped: ${p}`);
   let first = true;
 
-  for (const venueUrl of VENUE_URLS) {
+  for (const theatre of THEATRES) {
+    const { url: venueUrl, site, label: venueLabel } = theatre;
     for (const d of watchDates) {
       const dateCode = urlDate(d);
-      const tn = isTicketnew(venueUrl);
-      const url = tn ? `${venueUrl}?fromdate=${isoDate(d)}` : `${venueUrl}/${dateCode}`;
+      const url = site === 'bms' ? `${venueUrl}/${dateCode}` : `${venueUrl}?fromdate=${isoDate(d)}`;
       if (!first) await new Promise((r) => setTimeout(r, rand(4000, 9000)));
       first = false;
 
@@ -527,14 +515,17 @@ async function runVenueMode(state, watchDates) {
       let r;
       if (FIRECRAWL_API_KEY) {
         const fc = await fetchViaFirecrawl(url);
-        if (fc.blocked) { failures.push(`${venueLabel(venueUrl)}: ${fc.reason}`); continue; }
-        r = tn
-          ? analyseTicketnewMarkdown(fc.markdown, isoDate(d), MOVIE_NAME)
+        if (fc.blocked) { failures.push(`${venueLabel}: ${fc.reason}`); continue; }
+        r = site === 'tn' ? analyseTicketnewMarkdown(fc.markdown, isoDate(d), MOVIE_NAME)
+          : site === 'district' ? analyseDistrictMarkdown(fc.markdown, isoDate(d), MOVIE_NAME, fc.title)
           : analyseBmsVenueMarkdown(fc.markdown, fc.finalUrl, dateCode, MOVIE_NAME, fc.title);
+      } else if (site === 'district') {
+        failures.push(`${venueLabel}: District pages are read through Firecrawl only - add FIRECRAWL_API_KEY`);
+        continue;
       } else {
         const fetched = await fetchPage(url);
-        if (fetched.blocked) { failures.push(`${venueLabel(venueUrl)}: ${fetched.reason}`); continue; }
-        if (tn) {
+        if (fetched.blocked) { failures.push(`${venueLabel}: ${fetched.reason}`); continue; }
+        if (site === 'tn') {
           r = analyseTicketnewVenue(fetched.html, fetched.text, isoDate(d), MOVIE_NAME);
         } else {
           const parsed = extractInitialState(fetched.html);
@@ -542,11 +533,13 @@ async function runVenueMode(state, watchDates) {
                      : { ok: false, reason: 'window.__INITIAL_STATE__ not found' };
         }
       }
-      if (!r.ok) { failures.push(`${venueLabel(venueUrl)}: ${r.reason}`); continue; }
+      if (!r.ok) { failures.push(`${venueLabel}: ${r.reason}`); continue; }
 
-      const venue = r.venueName || venueLabel(venueUrl);
+      const venue = r.venueName || venueLabel;
       const label = humanDate(d);
-      const key = `${tn ? 'TN' : ''}${venueUrl.split('/').pop()}:${dateCode}`;
+      // The movie is part of the key, so changing MOVIE_NAME starts fresh
+      // instead of being silenced by an alert sent for the previous movie.
+      const key = `${movieKey(MOVIE_NAME)}|${site}:${venueUrl.split('/').pop()}:${dateCode}`;
       console.log(`${venue} - ${label} -> ${r.note}`);
       for (const f of r.formats) {
         console.log(`   ${f.name}: ${f.times.join(', ')}`);
@@ -555,16 +548,18 @@ async function runVenueMode(state, watchDates) {
       if (r.onSale && !state.notified[key]) {
         const lines = r.formats.map((f) =>
           `- ${f.language || ''} ${f.dimension || ''}: ${f.times.join(', ')}`.replace(/\s+:/, ':'));
+        // Name the movie as the site lists it, not as it was typed.
+        const title = [...new Set(r.formats.map((f) => f.name))].join(' / ') || MOVIE_NAME;
         await notifyAvailable(
-          `OPEN - ${MOVIE_NAME} at ${venue}, ${label}`,
+          `OPEN - ${title} at ${venue}, ${label}`,
           `Tickets matching "${MOVIE_NAME}" are now bookable at ${venue} for ${label}.\n\n` +
           `${lines.join('\n')}\n\nBook now: ${url}`
         );
         state.notified[key] = new Date().toISOString();
       } else if (r.onSale) {
-        console.log('   already notified - not re-sending');
+        console.log('   already emailed about this - not sending again');
       } else if (state.notified[key]) {
-        console.log('   was on sale, no longer - re-arming');
+        console.log('   was on sale, no longer - will email again if it reopens');
         delete state.notified[key];
       }
     }
@@ -573,8 +568,9 @@ async function runVenueMode(state, watchDates) {
   if (failures.length) {
     const reason = failures.join('; ');
     state.consecutiveBlocks++;
-    console.error(`\nCOULD NOT READ ${failures.length} page(s) - ${reason}`);
-    console.error(`Consecutive failed runs: ${state.consecutiveBlocks}`);
+    console.error(`\nCOULD NOT CHECK ${failures.length} page(s) - ${reason}`);
+    console.error(`Failed checks in a row: ${state.consecutiveBlocks} ` +
+      `(a warning email goes out at ${BLOCK_ALERT_THRESHOLD})`);
     if (state.consecutiveBlocks >= BLOCK_ALERT_THRESHOLD && !state.blockAlertSent) {
       state.blockAlertSent = await notifyBlocked(state.consecutiveBlocks, reason);
     }

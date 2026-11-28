@@ -2,7 +2,10 @@
 // Fixtures are trimmed copies of real Firecrawl markdown, captured 28 Nov 2026.
 import fs from 'fs';
 import assert from 'assert/strict';
-import { analyseTicketnewMarkdown, analyseBmsVenueMarkdown } from '../extract.js';
+import {
+  analyseTicketnewMarkdown, analyseBmsVenueMarkdown, analyseDistrictMarkdown, titleMatches
+} from '../extract.js';
+import { parseTheatreLinks, parseWatchDates, urlDate, movieKey } from '../config.js';
 
 const fx = (f) => fs.readFileSync(new URL(`./fixtures/${f}`, import.meta.url), 'utf8');
 const cases = [];
@@ -82,6 +85,95 @@ t('TicketNew: date missing from the strip is not open', () => {
 t('TicketNew: page without the cinema heading is a failure', () => {
   const r = analyseTicketnewMarkdown(fx('tn-pvr-no-heading.md'), '2026-12-17', 'doomsday');
   assert.equal(r.ok, false);
+});
+
+const KAMALA_TITLE = 'Kamala Cinemas 4K RGB Laser Dolby, Vadapalani, Chennai — Showtimes & Movie Tickets | District';
+
+t('District: movie listed but "No tickets are available" is not open', () => {
+  const r = analyseDistrictMarkdown(fx('district-kamala-20261217.md'), '2026-12-17', 'doomsday', KAMALA_TITLE);
+  assert.equal(r.ok, true); assert.equal(r.onSale, false);
+  assert.equal(r.venueName, 'Kamala Cinemas 4K RGB Laser Dolby, Vadapalani, Chennai');
+  assert.match(r.note, /no tickets on sale yet/);
+});
+
+t('District: the same listing once tickets are on sale is open', () => {
+  const md = fx('district-kamala-20261217.md')
+    .replace(/No tickets are available\s*\n\s*\n\s*for this show/g, '');
+  const r = analyseDistrictMarkdown(md, '2026-12-17', 'avengers doomsday', KAMALA_TITLE);
+  assert.equal(r.onSale, true);
+  assert.deepEqual(r.formats[0].times, ['06:00 AM', '01:00 PM', '09:30 AM']);
+});
+
+t('District: shows today, but not this movie; FAQ mentions are ignored', () => {
+  const r = analyseDistrictMarkdown(fx('district-kamala-20261128.md'), '2026-11-28', 'doomsday', KAMALA_TITLE);
+  assert.equal(r.ok, true); assert.equal(r.onSale, false);
+  assert.match(r.note, /not this movie/);
+  const r2 = analyseDistrictMarkdown(fx('district-kamala-20261128.md'), '2026-11-28', 'O.M Operation Mole', KAMALA_TITLE);
+  assert.equal(r2.onSale, true);
+  assert.deepEqual(r2.formats[0].times, ['08:10 PM', '11:55 PM']);
+});
+
+t('District: "No show found" on a date outside the strip is not open', () => {
+  const r = analyseDistrictMarkdown(fx('district-vettri-20261217.md'), '2026-12-17', 'doomsday',
+    'Vettri Theatres RGB Laser, Chrompet, Chennai — Showtimes & Movie Tickets | District');
+  assert.equal(r.ok, true); assert.equal(r.onSale, false);
+  assert.match(r.note, /no shows/);
+});
+
+t('District: date missing from the strip is not open even with shows', () => {
+  const r = analyseDistrictMarkdown(fx('district-kamala-20261128.md'), '2026-12-25', 'ramayana', KAMALA_TITLE);
+  assert.equal(r.onSale, false);
+  assert.match(r.note, /date strip/);
+});
+
+t('District: unrecognised page is a failure', () => {
+  assert.equal(analyseDistrictMarkdown('Access denied', '2026-12-17', 'x', KAMALA_TITLE).ok, false);
+  assert.equal(analyseDistrictMarkdown(fx('district-kamala-20261217.md'), '2026-12-17', 'x', '').ok, false);
+});
+
+t('Movie names match without case or punctuation', () => {
+  assert.equal(titleMatches('Avengers: Doomsday (UA16+)', 'avengers doomsday'), true);
+  assert.equal(titleMatches('O.M: Operation Mole', 'om operation'), false);
+  assert.equal(titleMatches('O.M: Operation Mole', 'operation mole'), true);
+  assert.equal(titleMatches('Anything', ''), false);
+  assert.equal(movieKey('  Avengers: DOOMSDAY '), 'avengers doomsday');
+});
+
+t('Theatre links: all three sites, tidied and de-duplicated', () => {
+  const { theatres, problems } = parseTheatreLinks(`
+    https://in.bookmyshow.com/cinemas/chennai/rakki-cinemas-omr-kelambakkam/buytickets/RAKK/20261217?x=1,
+    https://ticketnew.com/movies/chennai/kamala-cinemas-4k-rgb-laser-dolby-vadapalani-chennai-c/5059?fromdate=2026-12-17
+    https://www.district.in/movies/vettri-theatres-rgb-laser-chrompet-chennai-CD4891?srsltid=abc
+    in.bookmyshow.com/cinemas/chennai/rakki-cinemas-omr-kelambakkam/buytickets/RAKK`);
+  assert.deepEqual(problems, []);
+  assert.deepEqual(theatres.map((t) => [t.site, t.url]), [
+    ['bms', 'https://in.bookmyshow.com/cinemas/chennai/rakki-cinemas-omr-kelambakkam/buytickets/RAKK'],
+    ['tn', 'https://ticketnew.com/movies/chennai/kamala-cinemas-4k-rgb-laser-dolby-vadapalani-chennai-c/5059'],
+    ['district', 'https://www.district.in/movies/vettri-theatres-rgb-laser-chrompet-chennai-CD4891']
+  ]);
+  assert.deepEqual(theatres.map((t) => t.label),
+    ['rakki-cinemas-omr-kelambakkam', 'kamala-cinemas-4k-rgb-laser-dolby-vadapalani-chennai', 'vettri-theatres-rgb-laser-chrompet-chennai']);
+});
+
+t('Theatre links: movie pages and other sites are explained, not fetched', () => {
+  const { theatres, problems } = parseTheatreLinks(
+    'https://in.bookmyshow.com/movies/chennai/some-film/buytickets/ET00480917,' +
+    'https://ticketnew.com/movies/some-film-movie-detail-176735,' +
+    'https://www.district.in/movies/some-film-movie-tickets-in-chennai-MV176735,' +
+    'https://example.com/cinema');
+  assert.equal(theatres.length, 0);
+  assert.equal(problems.length, 4);
+  assert.match(problems[0], /movie page, not a theatre page/);
+  assert.match(problems[1], /movie page, not a theatre page/);
+  assert.match(problems[2], /movie page, not a theatre page/);
+  assert.match(problems[3], /not a BookMyShow, TicketNew or District link/);
+});
+
+t('Dates: year-first and day-first, sorted, bad ones explained', () => {
+  assert.deepEqual(parseWatchDates('18/12/2026, 2026-12-17\n17-12-2026').map(urlDate),
+    ['20261217', '20261218']);
+  assert.throws(() => parseWatchDates('31-11-2026'), /not a real date/);
+  assert.throws(() => parseWatchDates('Dec 17'), /not a date/);
 });
 
 let failed = 0;
