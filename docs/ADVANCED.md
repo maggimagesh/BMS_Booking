@@ -93,7 +93,7 @@ state handling.
 ### 1. Prevent duplicate schedules
 
 If you are moving to cron-job.org permanently, remove or comment out only the
-schedule section in .github/workflows/check-imax.yml, while keeping
+schedule section in .github/workflows/check-movie.yaml, while keeping
 workflow_dispatch. Commit and push that change. Do **not** disable the whole
 workflow: a disabled workflow cannot be started by the API.
 
@@ -133,7 +133,7 @@ YOUR_BRANCH is usually main or master.
 | Field          | Value |
 | -------------- | ----- |
 | Title          | Movie booking checker |
-| URL            | https://api.github.com/repos/YOUR_OWNER/YOUR_REPOSITORY/actions/workflows/check-imax.yml/dispatches |
+| URL            | https://api.github.com/repos/YOUR_OWNER/YOUR_REPOSITORY/actions/workflows/check-movie.yaml/dispatches |
 | Request method | POST |
 | Request body   | {"ref":"YOUR_BRANCH"} |
 | Header         | Authorization: Bearer YOUR_FINE_GRAINED_TOKEN |

@@ -1,8 +1,8 @@
 # Watches the theatres in THEATRE_LINKS for MOVIE_NAME on WATCH_DATES and
 # emails when bookings open (see README). Those three come from repository
 # variables (or secrets), or from the Run workflow form for a one-off check.
-# Pages are read through Firecrawl when FIRECRAWL_API_KEY is set. The file
-# name stays check-imax.yml so external triggers (cron-job.org) keep working.
+# Pages are read through Firecrawl when FIRECRAWL_API_KEY is set. An external
+# trigger (cron-job.org) starts it by this file name, check-movie.yaml.
 name: Check Movie Bookings
 
 on:
