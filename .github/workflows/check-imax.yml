@@ -59,7 +59,7 @@ jobs:
       HAS_FIRECRAWL: ${{ secrets.FIRECRAWL_API_KEY != '' }}
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       # checkout pins the tree to the SHA that triggered this run, which may
       # predate state written by an earlier run. Take state.json from the
@@ -72,7 +72,7 @@ jobs:
           git checkout "origin/${GITHUB_REF_NAME}" -- state.json || \
             echo "No state.json on the branch tip yet; starting fresh."
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: '22'
           cache: npm
@@ -83,7 +83,7 @@ jobs:
       # Cache the browser download - ~150 MB, and this job runs often.
       - name: Cache Playwright browsers
         if: env.HAS_FIRECRAWL != 'true'
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json', 'package.json') }}
@@ -134,7 +134,7 @@ jobs:
       # This is how you find out *why* a run failed.
       - name: Upload debug artifacts
         if: always() && hashFiles('debug/**') != ''
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: debug-${{ github.run_id }}-${{ github.run_attempt }}
           path: debug/
