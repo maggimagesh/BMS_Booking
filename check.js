@@ -46,7 +46,7 @@ const DEBUG_DIR = 'debug';
 // to resume.
 const STOP = (process.env.STOP || '').trim();
 
-// Optional Telegram call when bookings open (call.js). TEST_CALL=true (the
+// Optional phone call (Twilio) when bookings open (call.js). TEST_CALL=true (the
 // "Test call" box on the Run workflow form) only rings you and checks nothing.
 const CALL = callSettings(process.env);
 const TEST_CALL = /^true$/i.test((process.env.TEST_CALL || '').trim());
@@ -467,21 +467,23 @@ async function testCall() {
   console.log('TEST CALL - no theatre is checked and no Firecrawl credits are used.');
   if (CALL.kind === 'none') {
     console.error(CALL.problem ||
-      'CALL_TELEGRAM_USER is not set. Add it as a repository secret with your Telegram username ' +
-      '(Settings -> Secrets and variables -> Actions -> Secrets -> New repository secret). See the README.');
-    if (process.env.GITHUB_ACTIONS) console.log('::error title=Test call::Telegram call is not set up - see the log.');
+      'The phone call is not set up. Add the four Twilio secrets (TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, ' +
+      'TWILIO_FROM_NUMBER, CALL_TO_NUMBER) under Settings -> Secrets and variables -> Actions. See the README.');
+    if (process.env.GITHUB_ACTIONS) console.log('::error title=Test call::Phone call is not set up - see the log.');
     process.exit(1);
   }
-  const ok = await placeCall(CALL,
+  const call = await placeCall(CALL,
     'Hello. This is a test call from your movie booking checker. ' +
     'When bookings open, it will call you like this.');
-  if (!ok) {
-    console.error('\nThe call did not go through. Check that you sent /start to the CallMeBot bot on ' +
-      'Telegram, that Telegram calls are allowed in its privacy settings, and that CALL_TELEGRAM_USER is right. ' +
-      'If CallMeBot says its bot was reported as a spammer, do what its message on Telegram asks, then test again.');
+  if (!call.rang) {
+    console.error('\nThe call did not reach your phone. Check the four Twilio secrets, that CALL_TO_NUMBER is ' +
+      'the number you verified with Twilio, and that calls to your country are allowed in Twilio ' +
+      '(Voice -> Settings -> Geo permissions). If the call was refused by your phone or carrier, save the ' +
+      'Twilio number in your contacts and test again.');
+    if (process.env.GITHUB_ACTIONS) console.log('::error title=Test call::The call did not reach your phone - see the log.');
     process.exit(1);
   }
-  console.log('\nYour phone should ring on Telegram within a minute.');
+  console.log('\nThe test call reached your phone.');
 }
 
 // --- checking theatres ------------------------------------------------------

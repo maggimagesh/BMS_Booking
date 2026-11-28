@@ -32,7 +32,7 @@ on:
         required: false
         default: ''
       test_call:
-        description: 'Test call: only ring my phone on Telegram, check nothing (needs CALL_TELEGRAM_USER)'
+        description: 'Test call: only ring my phone, check nothing (needs the Twilio secrets)'
         type: boolean
         required: false
         default: false
@@ -136,8 +136,11 @@ jobs:
           # this runner, which both sites refuse with HTTP 403. Get a key at
           # firecrawl.dev and save it as this repository secret.
           FIRECRAWL_API_KEY: ${{ secrets.FIRECRAWL_API_KEY }}
-          # Optional free Telegram call when bookings open (see README).
-          CALL_TELEGRAM_USER: ${{ secrets.CALL_TELEGRAM_USER }}
+          # Optional phone call through Twilio when bookings open (see README).
+          TWILIO_ACCOUNT_SID: ${{ secrets.TWILIO_ACCOUNT_SID }}
+          TWILIO_AUTH_TOKEN: ${{ secrets.TWILIO_AUTH_TOKEN }}
+          TWILIO_FROM_NUMBER: ${{ secrets.TWILIO_FROM_NUMBER }}
+          CALL_TO_NUMBER: ${{ secrets.CALL_TO_NUMBER }}
           TEST_CALL: ${{ github.event.inputs.test_call }}
         run: node check.js
 

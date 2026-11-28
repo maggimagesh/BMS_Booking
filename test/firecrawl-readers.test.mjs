@@ -6,7 +6,7 @@ import {
   analyseTicketnewMarkdown, analyseBmsVenueMarkdown, analyseDistrictMarkdown, titleMatches
 } from '../extract.js';
 import { parseTheatreLinks, parseWatchDates, urlDate, movieKey } from '../config.js';
-import { callSettings, callUrl, placeCall, readCallReply } from '../call.js';
+import { callSettings, callRequest, callTwiml, maskNumber, placeCall } from '../call.js';
 
 const fx = (f) => fs.readFileSync(new URL(`./fixtures/${f}`, import.meta.url), 'utf8');
 const cases = [];
@@ -177,58 +177,51 @@ t('Dates: year-first and day-first, sorted, bad ones explained', () => {
   assert.throws(() => parseWatchDates('Dec 17'), /not a date/);
 });
 
-t('Telegram call: username, number and bad values', () => {
+const SID = 'AC' + '0123456789abcdef'.repeat(2);
+const TW = { TWILIO_ACCOUNT_SID: SID, TWILIO_AUTH_TOKEN: 'tok', TWILIO_FROM_NUMBER: '+1 555 123 4567', CALL_TO_NUMBER: '+91 98765 43210' };
+
+t('Phone call: settings, missing values and masking', () => {
   assert.deepEqual(callSettings({}), { kind: 'none' });
-  assert.deepEqual(callSettings({ CALL_TELEGRAM_USER: ' magesh_k ' }), { kind: 'telegram', user: '@magesh_k' });
-  assert.deepEqual(callSettings({ CALL_TELEGRAM_USER: '@magesh_k' }), { kind: 'telegram', user: '@magesh_k' });
-  assert.deepEqual(callSettings({ CALL_TELEGRAM_USER: '+91 98765 43210' }), { kind: 'telegram', user: '+919876543210' });
-  const bad = callSettings({ CALL_TELEGRAM_USER: '9876543210' });
-  assert.equal(bad.kind, 'none'); assert.match(bad.problem, /country code/);
+  assert.deepEqual(callSettings(TW), { kind: 'twilio', sid: SID, token: 'tok', from: '+15551234567', to: '+919876543210' });
+  const bad = callSettings({ ...TW, CALL_TO_NUMBER: '9876543210', TWILIO_AUTH_TOKEN: '' });
+  assert.equal(bad.kind, 'none');
+  assert.match(bad.problem, /CALL_TO_NUMBER/); assert.match(bad.problem, /TWILIO_AUTH_TOKEN/);
+  assert.equal(maskNumber('+919876543210'), '+91******3210');
 });
 
-t('Telegram call: address carries the user and the spoken text, cut at 256', () => {
-  const u = new URL(callUrl({ kind: 'telegram', user: '@magesh_k' }, 'Bookings are open & go'));
-  assert.equal(u.origin + u.pathname, 'https://api.callmebot.com/start.php');
-  assert.equal(u.searchParams.get('user'), '@magesh_k');
-  assert.equal(u.searchParams.get('text'), 'Bookings are open & go');
-  assert.equal(new URL(callUrl({ kind: 'telegram', user: '@a_bcde' }, 'x'.repeat(400))).searchParams.get('text').length, 256);
-  assert.equal(callUrl({ kind: 'none' }, 'hi'), null);
+t('Phone call: request carries the numbers and a safe spoken message', () => {
+  const req = callRequest(callSettings(TW), 'Open at <Rakki> & Vettri');
+  assert.equal(req.url, `https://api.twilio.com/2010-04-01/Accounts/${SID}/Calls.json`);
+  const body = new URLSearchParams(req.init.body);
+  assert.equal(body.get('To'), '+919876543210');
+  assert.equal(body.get('From'), '+15551234567');
+  assert.match(body.get('Twiml'), /<Say loop="3">Open at &lt;Rakki&gt; &amp; Vettri<\/Say>/);
+  assert.equal(req.init.headers.Authorization, 'Basic ' + Buffer.from(`${SID}:tok`).toString('base64'));
+  assert.equal(callTwiml('x'.repeat(900)).match(/x+/)[0].length, 400);
+  assert.equal(callRequest({ kind: 'none' }, 'hi'), null);
 });
 
-// The shape of CallMeBot's reply page (from its API docs), with the
-// analytics script its live page carries.
-const SAMPLE_REPLY = (result) =>
-  '<script>window.dataLayer = window.dataLayer || []; function onerror(){} gtag("js", new Date());</script>' +
-  '<font face="Courier New"><p>Checking Authorization for @magesh_k...<br>Using bot: @CallMeBot_API' +
-  '<p>Autorization OK<p>User:@magesh_k<p>Text to speech:hi<p>Converting mp3 file.' +
-  '<p>Starting Telegram Audio Call.<br><br>Checking if line is busy... <p>Script started!' +
-  `\n<p>Script ended before Timeout.\n<p><b>Result: ${result}</b><br><br>End.-</font>`;
-
-t('Telegram call: reads the result from the reply page, not its scripts', () => {
-  const rang = readCallReply(SAMPLE_REPLY('Call Rejected by user'));
-  assert.equal(rang.ok, true); assert.equal(rang.result, 'Call Rejected by user');
-  assert.equal(readCallReply(SAMPLE_REPLY('Missed call')).ok, true);
-  assert.equal(readCallReply(SAMPLE_REPLY('Line busy')).ok, false);
-  assert.equal(readCallReply('<p>Checking Authorization for @x...<p>Error: user not authorized').ok, false);
-  // Authorised and started, but no result: the call never rang.
-  assert.equal(readCallReply(SAMPLE_REPLY('x').replace(/<p><b>Result:.*$/, '')).ok, false);
-  const spam = SAMPLE_REPLY('x').replace(/<p><b>Result:.*$/, '<p>Someone reported CallMeBot as spammer, please add a contact.');
-  assert.equal(readCallReply(spam).ok, false);
-});
-
-t('Telegram call: a failed call never throws', async () => {
-  const s = { kind: 'telegram', user: '@magesh_k' };
-  const quiet = console.error; console.error = () => {};
+t('Phone call: waits for the result and never throws', async () => {
+  const s = callSettings(TW);
+  const json = (o, status = 200) => new Response(JSON.stringify(o), { status });
+  const sequence = (...replies) => async () => replies.shift();
+  const quiet = [console.log, console.error]; console.log = console.error = () => {};
   try {
-    assert.equal(await placeCall(s, 'hi', async () => { throw new Error('offline'); }), false);
-    assert.equal(await placeCall(s, 'hi', async () => new Response('Error: user not authorized', { status: 200 })), false);
-    assert.equal(await placeCall(s, 'hi', async () => new Response('nope', { status: 500 })), false);
-  } finally { console.error = quiet; }
-  const log = console.log; console.log = () => {};
-  try {
-    assert.equal(await placeCall(s, 'hi', async () => new Response(SAMPLE_REPLY('Call Rejected by user'))), true);
-  } finally { console.log = log; }
-  assert.equal(await placeCall({ kind: 'none' }, 'hi', async () => { throw new Error('should not call'); }), false);
+    const answered = await placeCall(s, 'hi',
+      sequence(json({ sid: 'CA1', status: 'queued' }, 201), json({ status: 'ringing' }), json({ status: 'completed' })),
+      { pollMs: 0 });
+    assert.deepEqual(answered, { placed: true, status: 'completed', rang: true });
+    const missed = await placeCall(s, 'hi', sequence(json({ sid: 'CA2', status: 'queued' }, 201), json({ status: 'no-answer' })), { pollMs: 0 });
+    assert.equal(missed.rang, true);
+    const failed = await placeCall(s, 'hi', sequence(json({ sid: 'CA3', status: 'queued' }, 201), json({ status: 'failed' })), { pollMs: 0 });
+    assert.deepEqual(failed, { placed: true, status: 'failed', rang: false });
+    const refused = await placeCall(s, 'hi', async () => json({ code: 21219, message: 'not verified' }, 400));
+    assert.deepEqual(refused, { placed: false, status: 'refused', rang: false });
+    const offline = await placeCall(s, 'hi', async () => { throw new Error('offline'); });
+    assert.equal(offline.placed, false);
+    const none = await placeCall({ kind: 'none' }, 'hi', async () => { throw new Error('should not call'); });
+    assert.equal(none.placed, false);
+  } finally { [console.log, console.error] = quiet; }
 });
 
 let failed = 0;

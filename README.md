@@ -173,44 +173,47 @@ saved settings stay the same, and the hourly checks keep using them.
 
 ---
 
-## Optional: get a phone call too (free)
+## Optional: get a phone call too
 
-An email at 2 AM won't wake you. The checker can also ring your phone on
-Telegram when bookings open, and a voice reads out the movie and theatre. It
-uses CallMeBot's free Telegram call service (free for personal use), so you
-need the Telegram app on your phone.
+An email at 2 AM won't wake you. The checker can also ring your mobile with a
+normal phone call when bookings open, and a voice reads out the movie and
+theatre. It uses Twilio. A Twilio free trial needs no card and is enough for
+this: it lasts 30 days and includes some free call minutes.
 
-1. **Set a Telegram username.** In Telegram, open **Settings**, tap your
-   profile, and set a **Username** (for example `@yourname`). If you'd rather
-   not, you can use the phone number your Telegram account uses instead.
-2. **Let CallMeBot call you.** In Telegram, search for `@CallMeBot_txtbot`,
-   open it and send `/start`. CallMeBot only calls people who have done this.
-3. **Make sure Telegram calls can reach you.** In Telegram's **Privacy and
-   Security → Calls**, don't block calls from everybody.
-4. **Add the secret.** In GitHub, add a repository secret (Settings → Secrets
-   and variables → Actions → **Secrets** → **New repository secret**):
+1. **Make a Twilio account** at twilio.com with your own mobile number. That
+   number is verified as you sign up, and a trial can only call verified
+   numbers.
+2. **Get a Twilio phone number.** In the Twilio console, open **Phone
+   Numbers → Manage → Active numbers**. If none is listed, get the free trial
+   number the console offers.
+3. **Allow calls to your country.** Open **Voice → Settings → Geo
+   permissions** and make sure your country (for example India) is ticked.
+4. **Add four secrets.** In GitHub, add repository secrets (Settings → Secrets
+   and variables → Actions → **Secrets** → **New repository secret**). The SID
+   and token are on the Twilio console's home page, under **Account Info**.
 
    | Name | Secret |
    | ---- | ------ |
-   | `CALL_TELEGRAM_USER` | Your username, like `@yourname`, or your Telegram number with the country code, like `+919876543210`. |
+   | `TWILIO_ACCOUNT_SID` | Your Account SID, starting with `AC`. |
+   | `TWILIO_AUTH_TOKEN` | Your Auth Token. |
+   | `TWILIO_FROM_NUMBER` | Your Twilio phone number with the country code, like `+15551234567`. |
+   | `CALL_TO_NUMBER` | Your mobile number with the country code, like `+919876543210`. |
 
 5. **Test it.** Open **Actions → Check Movie Bookings → Run workflow**, tick
-   **Test call**, and click the green **Run workflow** button. Your phone should
-   ring on Telegram within a minute. A test call checks no theatre and uses no
-   Firecrawl credits.
+   **Test call**, and click the green **Run workflow** button. Your phone
+   should ring within a minute. A test call checks no theatre and uses no
+   Firecrawl credits, and its log says whether the call was answered, missed
+   or failed.
 
-**So it really wakes you up:** let Telegram ring through your phone's silent
-or Do Not Disturb mode (in your phone's Do Not Disturb settings, allow calls
-from Telegram), and keep Telegram's call notifications on.
+**So it really wakes you up:** save the Twilio number in your contacts, so
+your phone doesn't treat it as an unknown or spam caller, and let that
+contact ring through Do Not Disturb. Keep your phone's silent switch off at
+night.
 
 You get one call per check when bookings newly open, whatever the number of
-theatres, together with the email. On an iPhone the call rings, but the voice
-may not play; the ring is what matters, and the details are in your email.
-
-**If the test call fails:** open the run's log, which shows what CallMeBot
-answered. If CallMeBot sends you a Telegram message saying its bot was
-reported as a spammer, do what that message asks (it names another CallMeBot
-bot to add and message), then run the test call again.
+theatres, together with the email. On a trial, each call starts with a short
+Twilio notice before the message. When the trial ends, the call stops and the
+email carries on as before.
 
 ---
 
@@ -226,14 +229,14 @@ Theatres:    2
    2. District: https://www.district.in/movies/...
 Page reader: Firecrawl (2 credits per check, about 48 a day when run hourly)
 Email:       set up
-Phone call:  Telegram call set up
+Phone call:  phone call to +91******3210 set up
 ```
 
 Then it shows one line for each theatre. These mean:
 
 | The log says | What it means |
 | ------------ | ------------- |
-| `ON SALE - ...` | **Bookings are open.** You get an email with the show times and a booking link, and a Telegram call if you set one up. |
+| `ON SALE - ...` | **Bookings are open.** You get an email with the show times and a booking link, and a phone call if you set one up. |
 | `date not open yet` / `date not in this cinema's date strip yet` | The theatre hasn't opened that date for booking yet. |
 | `no shows listed at this cinema for this date yet` | The theatre has nothing on that date yet. |
 | `cinema has shows this date, but not this movie (yet)` | The theatre is booking that date, but not for your movie. |
