@@ -30,13 +30,17 @@ checks in a row, the warning email goes out once.
 
 Settings go in **Settings → Secrets and variables → Actions**. For the first
 three, the checker uses the first value it finds, in this order: the **Run
-workflow** form (manual runs only), a repository variable, a repository secret,
-then the default written in `.github/workflows/check-imax.yml`.
+workflow** form (manual runs only), a repository variable, then a repository
+secret. Nothing is built in: when one is missing or unusable (a bad date, or
+no usable theatre link), the run prints `SETUP NEEDED` with what to add and
+exits with an error before loading any page. That sends no email, uses no
+credits, leaves `state.json` alone and doesn't count toward the warning email.
 
 | Name | Kind | Purpose |
 | ---- | ---- | ------- |
 | `MOVIE_NAME` | variable | Part of the movie title. |
 | `WATCH_DATES` | variable | Dates, comma-separated: `2026-12-17`, `20261217`, `17-12-2026`, `17/12/2026` or `17.12.2026`. |
+| `WATCH_WEEKDAY`, `DATES_TO_CHECK` | variables | Advanced, instead of `WATCH_DATES`: watch the next `DATES_TO_CHECK` (2) dates that fall on this weekday (`monday`, or 0 = Sunday to 6 = Saturday). |
 | `THEATRE_LINKS` | variable | Theatre page links from BookMyShow, TicketNew or District, separated by commas, spaces or new lines. `VENUE_URLS`, the older name, still works. |
 | `STOP` | variable | Any value pauses every run without loading pages. Delete it to resume. |
 | `FIRECRAWL_API_KEY` | secret | Reads pages through Firecrawl. Without it, a browser on the GitHub runner is used, which the ticket sites usually block, and District pages are not read at all. |
@@ -45,8 +49,10 @@ then the default written in `.github/workflows/check-imax.yml`.
 | `PROXY_URL` | secret | Proxy for the browser mode only. |
 
 The theatre links are tidied and checked by `config.js` before anything is
-fetched. A link that isn't a theatre page is reported in the log and counts as
-a failed check, so it can't be skipped silently.
+fetched. When some links are usable and others aren't, the usable theatres are
+still checked, then the run ends with `SETUP NEEDED` naming the bad links and a
+red cross, so it can't be missed. A bad link doesn't count toward the warning
+email.
 
 ## Files
 
@@ -74,14 +80,8 @@ npm test                 # page-reader tests, no network
 `.env` is ignored by Git; keep it that way, because it holds your keys. Without
 `FIRECRAWL_API_KEY`, run `npm run browsers` once to install the browser.
 
-Without `WATCH_DATES`, a local run watches the next `DATES_TO_CHECK` (2)
-upcoming `WATCH_WEEKDAY` (Monday). The GitHub workflow always has a date, so
-this rule only applies locally.
-
-Without `VENUE_URLS`, a local run checks a single BookMyShow movie page
-(`TARGET_URL_BASE`, for example `https://in.bookmyshow.com/movies/<city>/<movie>/buytickets/<EVENT_CODE>`)
-for which of the watched dates are on sale. The GitHub workflow doesn't use this
-mode.
+A local run needs the same three settings in `.env`: `MOVIE_NAME`,
+`WATCH_DATES` and `THEATRE_LINKS`.
 
 ## Starting checks from cron-job.org
 

@@ -46,13 +46,20 @@ date or theatres takes a minute and needs no code.
 
 Open **Settings → Secrets and variables → Actions**, click the **Variables**
 tab, then **New repository variable**. Add these three, one at a time. The
-**Name** must be typed exactly as shown.
+**Name** must be typed exactly as shown. All three are needed: nothing is
+filled in for you, and a check with one missing stops and tells you which.
 
 | Name | What to put in it | Example |
 | ---- | ----------------- | ------- |
 | `MOVIE_NAME` | The movie's name, or a distinctive part of it. Capital letters and punctuation don't matter. | `the big movie` |
 | `WATCH_DATES` | The date you want to watch it. For more than one date, separate them with commas. Write the date as year-month-day or day-month-year. | `2026-12-17` or `17-12-2026` |
-| `THEATRE_LINKS` | The web address of each theatre's page (see below). For more than one theatre, separate them with commas or put each on its own line. | `https://in.bookmyshow.com/cinemas/chennai/some-theatre/buytickets/ABCD` |
+| `THEATRE_LINKS` | The web address of each theatre's page (see below). For more than one theatre, put a comma between the links. A space after the comma is fine. | `https://in.bookmyshow.com/cinemas/chennai/some-theatre/buytickets/ABCD` |
+
+For example, to watch two theatres, `THEATRE_LINKS` would hold:
+
+```
+https://in.bookmyshow.com/cinemas/chennai/some-theatre/buytickets/ABCD, https://www.district.in/movies/another-theatre-chennai-CD1234
+```
 
 ### How to get a theatre's link
 
@@ -167,7 +174,7 @@ saved settings stay the same, and the hourly checks keep using them.
 The top of the log shows what it checked:
 
 ```
-Watching:    Thursday, 17 December 2026  (pinned via WATCH_DATES)
+Watching:    Thursday, 17 December 2026
 Movie:       "the big movie"
 Theatres:    2
    1. BookMyShow: https://in.bookmyshow.com/cinemas/...
@@ -190,6 +197,11 @@ Then it shows one line for each theatre. These mean:
 A green tick next to the run means it worked. A red cross means a page or link
 couldn't be read. The bottom of the log says which one and why. A line that
 says `Email: NOT SET UP` means one of the email secrets in Step 4 is missing.
+
+If the log starts with `SETUP NEEDED`, nothing was checked because one of the
+three settings from Step 2 is missing or can't be used. The lines under it
+name each one and show an example. Add or fix them, then run the workflow
+again. This doesn't send an email or use Firecrawl credits.
 
 ---
 

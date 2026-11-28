@@ -7,30 +7,26 @@ import {
 } from './stealth.js';
 import { buildProfile, describeProfile } from './fingerprint.js';
 import {
-  extractInitialState, analyseState, analyseVenueState, analyseTicketnewVenue,
+  extractInitialState, analyseVenueState, analyseTicketnewVenue,
   analyseTicketnewMarkdown, analyseBmsVenueMarkdown, analyseDistrictMarkdown
 } from './extract.js';
 import { parseWatchDates, parseTheatreLinks, urlDate, movieKey } from './config.js';
 
-// The event code in this URL is the IMAX 2D event (the-odyssey-imax-2d), so a
-// date going on sale on this page is IMAX going on sale.
-const BASE_URL = (process.env.TARGET_URL_BASE ||
-  'https://in.bookmyshow.com/movies/chennai/the-odyssey/buytickets/ET00480917')
-  .replace(/\/+$/, '');
-
-// Venue mode: watch specific theatres for one movie instead of one movie page.
-// VENUE_URLS holds theatre page links from BookMyShow, TicketNew or District,
-// separated by commas, spaces or new lines (the workflow fills it from the
-// THEATRE_LINKS setting). config.js tidies and checks each link; a link it
-// cannot use is reported as a failed page, so it is never silently skipped.
-// MOVIE_NAME is matched against the titles listed there, ignoring case and
-// punctuation, so part of the title catches every language and format.
-// When VENUE_URLS is set, TARGET_URL_BASE is ignored.
-const VENUE_SPEC = (process.env.VENUE_URLS || '').trim();
+// What to watch. All three come from the repository's settings (the workflow
+// passes them in); nothing is built in, so a run with one missing stops and
+// says which to add.
+// - THEATRE_LINKS (older name VENUE_URLS): theatre page links from BookMyShow,
+//   TicketNew or District, separated by commas, spaces or new lines.
+//   config.js tidies and checks each link; a link it cannot use is reported
+//   as a failed page, so it is never silently skipped.
+// - MOVIE_NAME: matched against the titles a theatre lists, ignoring case and
+//   punctuation, so part of the title catches every language and format.
+// - WATCH_DATES: the date or dates to watch (below).
+const VENUE_SPEC = (process.env.THEATRE_LINKS || process.env.VENUE_URLS || '').trim();
 const { theatres: THEATRES, problems: LINK_PROBLEMS } = parseTheatreLinks(VENUE_SPEC);
 const MOVIE_NAME = (process.env.MOVIE_NAME || '').trim();
 
-// Firecrawl page reader (venue mode). BookMyShow and TicketNew refuse GitHub's
+// Firecrawl page reader. BookMyShow and TicketNew refuse GitHub's
 // runners with HTTP 403 whatever the browser looks like. With an API key set,
 // each cinema page is fetched by Firecrawl's scrape API from Firecrawl's own
 // servers and read from the markdown it returns; no browser is started. Each
@@ -62,10 +58,11 @@ function parseWeekday(value, fallback) {
   return i;
 }
 
-const WATCH_WEEKDAY = parseWeekday(process.env.WATCH_WEEKDAY, 1);   // Monday
+const WATCH_WEEKDAY_SET = (process.env.WATCH_WEEKDAY || '').trim();
 
-// Pin specific dates instead of a weekday, e.g. "2026-08-15,2026-08-22".
-// Set, it wins over WATCH_WEEKDAY/DATES_TO_CHECK; blank, the weekday rule runs.
+// The dates to watch, e.g. "2026-08-15,2026-08-22". Required, unless the
+// advanced WATCH_WEEKDAY setting is used instead (it then watches the next
+// DATES_TO_CHECK dates falling on that weekday).
 const WATCH_DATES = (process.env.WATCH_DATES || '').trim();
 
 // BookMyShow only publishes ~7 days, so dates beyond the second read
@@ -184,7 +181,7 @@ async function notifyBlocked(runs, reason) {
     `The run's log says what went wrong for each theatre.`,
     ``,
     `Meanwhile, check by hand:`,
-    ...(THEATRES.length ? THEATRES.map((t) => `  ${t.url}`) : [`  ${BASE_URL}`])
+    ...THEATRES.map((t) => `  ${t.url}`)
   ].join('\n');
 
   try {
@@ -265,7 +262,7 @@ async function launchBrowser(profile) {
  * the fingerprint that was just refused is the one thing guaranteed not to
  * help.
  */
-async function fetchPage(url = BASE_URL) {
+async function fetchPage(url) {
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     const profile = buildProfile(`${FINGERPRINT_SEED}#${attempt}`);
     console.log(`\n   attempt ${attempt}/${MAX_ATTEMPTS}`);
@@ -377,15 +374,15 @@ async function main() {
     return;
   }
 
-  const state = loadState();
-  const watchDates = WATCH_DATES
-    ? parseWatchDates(WATCH_DATES)
-    : nextWeekdays(WATCH_WEEKDAY, DATES_TO_CHECK);
+  const setup = checkSetup();
+  if (setup.problems.length) return stopForSetup(setup.problems);
+  const { watchDates } = setup;
 
+  const state = loadState();
   const today = todayIST();
   console.log(`Today (IST): ${today}`);
   console.log(`Watching:    ${watchDates.map(humanDate).join(', ')}` +
-    (WATCH_DATES ? '  (pinned via WATCH_DATES)' : ''));
+    (WATCH_DATES ? '' : `  (next ${DATES_TO_CHECK} matching WATCH_WEEKDAY)`));
 
   // A pinned date that has passed can never go on sale, so the run would look
   // healthy forever while watching nothing. Say so loudly.
@@ -396,76 +393,68 @@ async function main() {
   }
   if (PROXY_URL) console.log('Using proxy from PROXY_URL');
 
-  if (VENUE_SPEC) return runVenueMode(state, watchDates);
-
-  console.log(`\nLoading ${BASE_URL}`);
-  const fetched = await fetchPage();
-
-  // Every way of ending up unable to read availability funnels through here,
-  // so a page that loads but no longer parses raises the alarm just like a 403.
-  async function blindRun(reason) {
-    state.consecutiveBlocks++;
-    console.error(`\nCOULD NOT READ AVAILABILITY - ${reason}`);
-    console.error(`Consecutive failed runs: ${state.consecutiveBlocks}`);
-
-    if (state.consecutiveBlocks >= BLOCK_ALERT_THRESHOLD && !state.blockAlertSent) {
-      // Only mark as sent if it actually went out, so a transient EmailJS
-      // outage does not permanently swallow the warning.
-      state.blockAlertSent = await notifyBlocked(state.consecutiveBlocks, reason);
-    } else if (state.blockAlertSent) {
-      console.error('Failure alert already sent for this outage.');
-    } else {
-      const left = BLOCK_ALERT_THRESHOLD - state.consecutiveBlocks;
-      console.error(`Will alert after ${left} more consecutive failure(s).`);
-    }
-
-    saveState(state);
-    process.exit(2);
-  }
-
-  if (fetched.blocked) await blindRun(fetched.reason);
-
-  const parsed = extractInitialState(fetched.html);
-  if (!parsed) {
-    await blindRun('window.__INITIAL_STATE__ not found - page layout may have changed');
-  }
-
-  const analysis = analyseState(parsed, watchDates.map(urlDate));
-  if (!analysis.ok) await blindRun(analysis.reason);
-
-  if (state.consecutiveBlocks > 0) console.log('\nRecovered - page readable again.');
-  state.consecutiveBlocks = 0;
-  state.blockAlertSent = false;
-
-  console.log(`\nBooking window on sale: ${analysis.stripOnSale.join(', ') || '(none)'}`);
-  console.log(`Strip covers:           ${analysis.stripRange.join(', ')}`);
-
-  for (let i = 0; i < analysis.results.length; i++) {
-    const r = analysis.results[i];
-    const label = humanDate(watchDates[i]);
-    console.log(`\n${label} [${r.dateCode}] -> ${r.note}`);
-
-    if (r.onSale && !state.notified[r.dateCode]) {
-      await notifyAvailable(
-        `IMAX OPEN - The Odyssey, ${label}`,
-        `IMAX tickets for The Odyssey are now on sale for ${label} (Chennai).\n\n` +
-        `Book now: ${BASE_URL}/${r.dateCode}`
-      );
-      state.notified[r.dateCode] = new Date().toISOString();
-    } else if (r.onSale) {
-      console.log('   already notified - not re-sending');
-    } else if (state.notified[r.dateCode]) {
-      // Went off sale again; re-arm so a reopen alerts.
-      console.log('   was on sale, no longer - re-arming');
-      delete state.notified[r.dateCode];
-    }
-  }
-
-  saveState(state);
-  console.log('\nDone.');
+  return runVenueMode(state, watchDates);
 }
 
-// --- venue mode -------------------------------------------------------------
+// --- setup ------------------------------------------------------------------
+
+/**
+ * The settings every run needs. A missing or unusable one is a setup problem,
+ * not a failed check: it is reported by name, nothing is loaded, no email is
+ * sent and state.json is left alone, so it never counts toward the
+ * "checker is blocked" warning.
+ */
+function checkSetup() {
+  const problems = [];
+  let watchDates = [];
+
+  if (!MOVIE_NAME) {
+    problems.push('MOVIE_NAME is missing. Add it with the movie\'s name or part of it, for example: the big movie');
+  }
+
+  if (!VENUE_SPEC) {
+    problems.push('THEATRE_LINKS is missing. Add it with the link of each theatre\'s page, separated by commas, ' +
+      'for example: https://in.bookmyshow.com/cinemas/chennai/some-theatre/buytickets/ABCD, ' +
+      'https://www.district.in/movies/another-theatre-chennai-CD1234');
+  } else if (!THEATRES.length) {
+    problems.push('THEATRE_LINKS has no link that can be used:\n' +
+      LINK_PROBLEMS.map((p) => `       - ${p}`).join('\n'));
+  }
+
+  if (WATCH_DATES) {
+    try {
+      watchDates = parseWatchDates(WATCH_DATES);
+    } catch (e) {
+      problems.push(e.message);
+    }
+  } else if (WATCH_WEEKDAY_SET) {
+    try {
+      watchDates = nextWeekdays(parseWeekday(WATCH_WEEKDAY_SET), DATES_TO_CHECK);
+    } catch (e) {
+      problems.push(e.message);
+    }
+  } else {
+    problems.push('WATCH_DATES is missing. Add it with the date you want to watch, for example: 2026-12-17 ' +
+      '(more than one date: separate them with commas)');
+  }
+
+  return { problems, watchDates };
+}
+
+function stopForSetup(problems) {
+  console.error('SETUP NEEDED - nothing was checked.\n');
+  problems.forEach((p, i) => console.error(`  ${i + 1}. ${p}`));
+  console.error('\nAdd these in your repository: Settings -> Secrets and variables -> Actions -> ' +
+    'Variables -> New repository variable. Then run the workflow again.');
+  console.error('No email was sent and no Firecrawl credits were used.');
+  // Show the first problem on the run's summary page too.
+  if (process.env.GITHUB_ACTIONS) {
+    console.log(`::error title=Setup needed::${problems.map((p) => p.split('\n')[0]).join(' | ')}`);
+  }
+  process.exit(1);
+}
+
+// --- checking theatres ------------------------------------------------------
 
 const SITE_NAMES = { bms: 'BookMyShow', tn: 'TicketNew', district: 'District' };
 const isoDate = (d) => d.toISOString().slice(0, 10);
@@ -483,9 +472,6 @@ function missingEmailSettings() {
  * another; the run still counts as failed if any page (or link) failed.
  */
 async function runVenueMode(state, watchDates) {
-  if (!MOVIE_NAME) {
-    throw new Error('MOVIE_NAME is empty. Add a MOVIE_NAME variable with part of the movie title.');
-  }
   const pagesPerRun = THEATRES.length * watchDates.length;
   const missingEmail = missingEmailSettings();
   console.log(`Movie:       "${MOVIE_NAME}"`);
@@ -500,7 +486,10 @@ async function runVenueMode(state, watchDates) {
     ? `Email:       NOT SET UP - missing ${missingEmail.join(', ')}. You will not get an email.`
     : 'Email:       set up');
 
-  const failures = LINK_PROBLEMS.map((p) => `theatre link skipped: ${p}`);
+  // A link that can't be used is a setup problem, not a failed check: the
+  // usable theatres are still checked, and the bad link is reported at the end
+  // without counting toward the "checker is blocked" email.
+  const failures = [];
   let first = true;
 
   for (const theatre of THEATRES) {
@@ -582,6 +571,15 @@ async function runVenueMode(state, watchDates) {
   state.consecutiveBlocks = 0;
   state.blockAlertSent = false;
   saveState(state);
+
+  if (LINK_PROBLEMS.length) {
+    console.error('\nSETUP NEEDED - the other theatres were checked, but fix these in THEATRE_LINKS:');
+    LINK_PROBLEMS.forEach((p) => console.error(`  - ${p}`));
+    if (process.env.GITHUB_ACTIONS) {
+      console.log(`::error title=Setup needed::THEATRE_LINKS: ${LINK_PROBLEMS.join(' | ')}`);
+    }
+    process.exit(1);
+  }
   console.log('\nDone.');
 }
 
