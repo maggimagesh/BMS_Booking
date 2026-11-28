@@ -1,4 +1,5 @@
-// Reads per-date IMAX availability from BookMyShow's server-rendered state.
+// Reads BookMyShow, TicketNew and District pages and decides whether a movie
+// is bookable on a date. The first part reads BookMyShow's server-rendered state.
 //
 // Two things here are non-obvious and were established by testing the live site:
 //
@@ -11,8 +12,8 @@
 // 2. The date strip, not the showtime list. The embedded showtime list is
 //    always TODAY's schedule whatever date the URL asks for (verified
 //    byte-identical for dates months out). The date strip is genuinely
-//    per-date. Also note the "IMAX 2D" chip's isDisabled flag means "IMAX is
-//    the selected format", not "unavailable" - it is not an availability signal.
+//    per-date. Also note a format chip's isDisabled flag means "this is the
+//    selected format", not "unavailable" - it is not an availability signal.
 
 export function extractInitialState(html) {
   const marker = 'window.__INITIAL_STATE__';
@@ -126,8 +127,8 @@ export function analyseState(state, dateStrs) {
 
 const norm = (s) => String(s ?? '').toLowerCase().replace(/\s+/g, ' ').trim();
 
-// Movie names are compared without case or punctuation, so "avengers doomsday",
-// "Avengers: Doomsday" and "doomsday" all find "Avengers: Doomsday (UA16+)".
+// Movie names are compared without case or punctuation, so "the big movie",
+// "The Big Movie:" and "big movie" all find "The Big Movie (UA16+)".
 const loose = (s) => String(s ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 export const titleMatches = (title, movieMatch) => {
   const want = loose(movieMatch);
@@ -137,7 +138,7 @@ export const titleMatches = (title, movieMatch) => {
 /**
  * @param state         parsed window.__INITIAL_STATE__ of a cinema page
  * @param requestedDate "YYYYMMDD" date that was requested
- * @param movieMatch    case-insensitive substring of the movie title, e.g. "doomsday"
+ * @param movieMatch    case-insensitive substring of the movie title, e.g. "big movie"
  */
 export function analyseVenueState(state, requestedDate, movieMatch) {
   const queries = state?.venueShowtimesFunctionalApi?.queries ?? {};
@@ -202,8 +203,7 @@ export function analyseVenueState(state, requestedDate, movieMatch) {
 
 // --- TicketNew cinema pages ---------------------------------------------------
 //
-// Some cinemas (Vettri, Chromepet) are not on BookMyShow at all, only on
-// TicketNew. A TicketNew cinema page
+// Some cinemas are not on BookMyShow at all, only on TicketNew. A TicketNew cinema page
 // (ticketnew.com/movies/<city>/<slug>-c/<id>?fromdate=YYYY-MM-DD) honours the
 // requested date: a date with nothing scheduled yet shows "No shows playing at
 // the moment" rather than falling back to today. A date that is bookable gets
@@ -211,8 +211,8 @@ export function analyseVenueState(state, requestedDate, movieMatch) {
 //
 // The listing is read from the page's rendered text (innerText), between the
 // cinema's details and "Nearby Cinemas". Everything after that - including a
-// city-wide "Now Showing" rail that lists Doomsday as "Bookings Open" whether
-// or not THIS cinema has it - is ignored, or it would raise a false alert.
+// city-wide "Now Showing" rail that lists movies as "Bookings Open" whether
+// or not THIS cinema has them - is ignored, or it would raise a false alert.
 
 const TN_TIME = /^\d{1,2}:\d{2}\s*[AP]M$/i;
 const TN_RATING = /^(U|UA|A|S)(\d{1,2}\+)?\s*\|/i;

@@ -8,9 +8,8 @@ name: Check Movie Bookings
 on:
   schedule:
     # Once an hour, at :17. Each run reads one page per theatre per watched
-    # date through Firecrawl (FIRECRAWL_API_KEY), at 1 credit a page: two
-    # theatres and one date is 48 credits a day, inside Firecrawl's free
-    # 1,000 credits a month for about three weeks. Off-round minute because
+    # date through Firecrawl (FIRECRAWL_API_KEY), at 1 credit a page: for
+    # example, two theatres and one date is 48 credits a day (see README). Off-round minute because
     # GitHub's scheduler is busiest, and drops most ticks, on the hour.
     - cron: '17 * * * *'
   workflow_dispatch:
@@ -40,7 +39,7 @@ permissions:
 # Never let two runs race on state.json. Queue rather than cancel, so a run
 # that might catch the opening is not thrown away.
 concurrency:
-  group: imax-check
+  group: movie-check
   cancel-in-progress: false
 
 jobs:
@@ -52,7 +51,7 @@ jobs:
     # outside Actions.
     if: ${{ vars.STOP == '' }}
     runs-on: ubuntu-latest
-    # Venue mode loads one page per cinema per date, so allow more time.
+    # One page per theatre per date, so allow more time.
     timeout-minutes: 20
     env:
       # 'true' when the FIRECRAWL_API_KEY secret exists. Pages are then read
@@ -101,13 +100,13 @@ jobs:
         env:
           # What to watch. Each value is taken from the first of these that is
           # filled in: the Run workflow form (manual runs only), a repository
-          # variable, a repository secret, then the built-in default. Edit the
-          # variables (Settings -> Secrets and variables -> Actions ->
-          # Variables) to change the movie, dates or theatres - no code change.
+          # variable, then a repository secret. There is no built-in value: if
+          # one is missing, the run stops and its log says which to add
+          # (Settings -> Secrets and variables -> Actions -> Variables).
           # THEATRE_LINKS was called VENUE_URLS before; that name still works.
-          VENUE_URLS: ${{ github.event.inputs.theatre_links || vars.THEATRE_LINKS || secrets.THEATRE_LINKS || vars.VENUE_URLS || secrets.VENUE_URLS || 'https://in.bookmyshow.com/cinemas/chennai/rakki-cinemas-omr-kelambakkam/buytickets/RAKK,https://ticketnew.com/movies/thiruvallur/vettri-theatres-rgb-laser-chrompet-chennai-c/4891' }}
-          MOVIE_NAME: ${{ github.event.inputs.movie_name || vars.MOVIE_NAME || secrets.MOVIE_NAME || 'doomsday' }}
-          WATCH_DATES: ${{ github.event.inputs.watch_dates || vars.WATCH_DATES || secrets.WATCH_DATES || '2026-12-17' }}
+          THEATRE_LINKS: ${{ github.event.inputs.theatre_links || vars.THEATRE_LINKS || secrets.THEATRE_LINKS || vars.VENUE_URLS || secrets.VENUE_URLS }}
+          MOVIE_NAME: ${{ github.event.inputs.movie_name || vars.MOVIE_NAME || secrets.MOVIE_NAME }}
+          WATCH_DATES: ${{ github.event.inputs.watch_dates || vars.WATCH_DATES || secrets.WATCH_DATES }}
           STOP: ${{ vars.STOP }}
           WATCH_WEEKDAY: ${{ vars.WATCH_WEEKDAY }}
           DATES_TO_CHECK: ${{ vars.DATES_TO_CHECK }}
