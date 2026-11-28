@@ -126,6 +126,14 @@ export function analyseState(state, dateStrs) {
 
 const norm = (s) => String(s ?? '').toLowerCase().replace(/\s+/g, ' ').trim();
 
+// Movie names are compared without case or punctuation, so "avengers doomsday",
+// "Avengers: Doomsday" and "doomsday" all find "Avengers: Doomsday (UA16+)".
+const loose = (s) => String(s ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+export const titleMatches = (title, movieMatch) => {
+  const want = loose(movieMatch);
+  return want !== '' && loose(title).includes(want);
+};
+
 /**
  * @param state         parsed window.__INITIAL_STATE__ of a cinema page
  * @param requestedDate "YYYYMMDD" date that was requested
@@ -164,12 +172,11 @@ export function analyseVenueState(state, requestedDate, movieMatch) {
       note: `date not open at this cinema yet (page fell back to ${servedDate})` };
   }
 
-  const want = norm(movieMatch);
   const formats = [];
   for (const ev of events) {
     for (const child of ev.ChildEvents || []) {
       const title = `${ev.EventTitle || ''} ${child.EventName || ''}`;
-      if (!norm(title).includes(want)) continue;
+      if (!titleMatches(title, movieMatch)) continue;
       const shows = (child.ShowTimes || []).filter((s) => s.ShowDateCode == null ||
         String(s.ShowDateCode) === requestedDate);
       if (shows.length === 0) continue;
@@ -245,28 +252,54 @@ export function analyseTicketnewMarkdown(md, requestedIso, movieMatch) {
   });
 }
 
+/**
+ * A District theatre page (district.in/movies/<theatre>-CD<id>?fromdate=...)
+ * as Firecrawl returns it. District runs on the same platform as TicketNew,
+ * so the movie cards, show times and "No tickets are available" notes read
+ * the same way. Differences: the theatre name is only in the page title
+ * ("<name> — Showtimes & Movie Tickets | District"), an empty day says
+ * "No show found", and the theatre's own listing ends where the
+ * "Frequently Asked Questions" section (which names movies too) begins.
+ */
+export function analyseDistrictMarkdown(md, requestedIso, movieMatch, pageTitle) {
+  const rawName = String(pageTitle || '').split(/\s+[—–]\s+|\s+\|\s+/)[0].trim();
+  const venueName = rawName && !/[<>]/.test(rawName) ? rawName : null;
+  return analyseTicketnewListing({
+    venueName, text: markdownToText(md), requestedIso, movieMatch,
+    dateInStrip: dateChipPresent(md, requestedIso),
+    site: 'District',
+    start: /Services & amenities/i,
+    end: /Frequently Asked Questions/i,
+    noShows: /No shows? (playing|found)/i
+  });
+}
+
 function dateChipPresent(page, requestedIso) {
   return new RegExp(`fromdate=${requestedIso}(?![\\d-])`).test(page || '');
 }
 
 // Shared by the browser path and the Firecrawl path.
-function analyseTicketnewListing({ venueName, text, dateInStrip, requestedIso, movieMatch }) {
+// The theatre's own listing runs from `start` (default: the theatre's name)
+// to `end`; anything outside it, like a city-wide rail, is ignored.
+function analyseTicketnewListing({ venueName, text, dateInStrip, requestedIso, movieMatch,
+  site = 'TicketNew', start = null, end: endRe = /Nearby Cinemas/i,
+  noShows = /No shows playing/i }) {
   const all = String(text || '');
-  const end = all.search(/Nearby Cinemas/i);
-  const startAt = venueName ? all.indexOf(venueName) : -1;
+  const end = all.search(endRe);
+  const startAt = !venueName ? -1 : start ? all.search(start) : all.indexOf(venueName);
   if (end === -1 || startAt === -1 || startAt > end) {
-    return { ok: false, reason: 'TicketNew cinema page layout not recognised' };
+    return { ok: false, reason: `${site} theatre page layout not recognised` };
   }
   const main = all.slice(startAt, end);
   const base = { ok: true, venueName, formats: [] };
 
-  if (/No shows playing/i.test(main)) {
+  if (noShows.test(main)) {
     return { ...base, onSale: false, note: 'no shows listed at this cinema for this date yet' };
   }
 
   const lines = main.split('\n').map((l) => l.trim()).filter(Boolean);
   if (!lines.some((l) => TN_TIME.test(l))) {
-    return { ok: false, reason: 'TicketNew page shows neither showtimes nor "No shows playing"' };
+    return { ok: false, reason: `${site} page shows neither showtimes nor a "no shows" notice` };
   }
 
   // A listing for some other day must never count as the watched date.
@@ -275,12 +308,11 @@ function analyseTicketnewListing({ venueName, text, dateInStrip, requestedIso, m
       note: `date not in this cinema's date strip yet (requested ${requestedIso})` };
   }
 
-  const want = norm(movieMatch);
   const formats = [];
   let listedOnly = false;
   for (let i = 0; i < lines.length; i++) {
     // A movie card starts with its title line, followed by "UA16+ | Tamil".
-    if (!TN_RATING.test(lines[i + 1] || '') || !norm(lines[i]).includes(want)) continue;
+    if (!TN_RATING.test(lines[i + 1] || '') || !titleMatches(lines[i], movieMatch)) continue;
     const shows = [];
     for (let j = i + 2; j < lines.length; j++) {
       if (TN_RATING.test(lines[j + 1] || '')) break;          // next movie's title
@@ -368,13 +400,12 @@ export function analyseBmsVenueMarkdown(md, finalUrl, requestedDate, movieMatch,
       note: `date not in this cinema's date strip yet (requested ${requestedDate})` };
   }
 
-  const want = norm(movieMatch);
   const formats = [];
   let current = null;
   for (let i = 0; i < lines.length; i++) {
     const m = BMS_MOVIE.exec(lines[i]);
     if (m) {
-      current = norm(m[1]).includes(want)
+      current = titleMatches(m[1], movieMatch)
         ? { name: m[1], language: markdownToText(lines[i + 1] || '').trim(), times: [] }
         : null;
       if (current) formats.push(current);

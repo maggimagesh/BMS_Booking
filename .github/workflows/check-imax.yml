@@ -1,34 +1,36 @@
-# Watches for Avengers: Doomsday bookings opening at Rakki (BookMyShow) and
-# Vettri (TicketNew), or the cinemas in VENUE_URLS, on 17 Dec 2026 (venue mode),
-# reading the pages through Firecrawl when FIRECRAWL_API_KEY is set. The
-# Odyssey IMAX movie-page check is no longer run from here. The file name stays the same so external triggers
-# (cron-job.org) keep working.
-name: Check IMAX Availability
+# Watches the theatres in THEATRE_LINKS for MOVIE_NAME on WATCH_DATES and
+# emails when bookings open (see README). Those three come from repository
+# variables (or secrets), or from the Run workflow form for a one-off check.
+# Pages are read through Firecrawl when FIRECRAWL_API_KEY is set. The file
+# name stays check-imax.yml so external triggers (cron-job.org) keep working.
+name: Check Movie Bookings
 
 on:
   schedule:
-    # Once an hour, at :17. Each run reads one page per cinema per watched
+    # Once an hour, at :17. Each run reads one page per theatre per watched
     # date through Firecrawl (FIRECRAWL_API_KEY), at 1 credit a page: two
-    # cinemas and one date is 48 credits a day, which fits Firecrawl's free
-    # 1,000 credits a month through 17 Dec. Off-round minute because GitHub's
-    # scheduler is busiest, and drops most ticks, on the hour.
+    # theatres and one date is 48 credits a day, inside Firecrawl's free
+    # 1,000 credits a month for about three weeks. Off-round minute because
+    # GitHub's scheduler is busiest, and drops most ticks, on the hour.
     - cron: '17 * * * *'
   workflow_dispatch:
+    # Optional one-off values for a manual run. Leave them blank to use the
+    # saved settings; scheduled runs always use the saved settings.
     inputs:
+      movie_name:
+        description: 'Movie name, or part of it (blank = your MOVIE_NAME setting)'
+        required: false
+        default: ''
       watch_dates:
-        description: 'Pin exact dates, e.g. 2026-08-15,2026-08-22. Blank = use the weekday rule below.'
+        description: 'Date(s), e.g. 2026-12-17 or 17-12-2026, comma-separated (blank = your WATCH_DATES setting)'
         required: false
         default: ''
-      weekday:
-        description: 'Weekday to watch (name or 0=Sunday..6=Saturday). Blank = repo variable WATCH_WEEKDAY, else monday.'
-        required: false
-        default: ''
-      dates:
-        description: 'How many upcoming matching dates to watch (1 = the coming one only)'
+      theatre_links:
+        description: 'Theatre page link(s) from BookMyShow, TicketNew or District, comma-separated (blank = your THEATRE_LINKS setting)'
         required: false
         default: ''
       fingerprint_seed:
-        description: 'Replay a specific hardware profile (seed from a run log). Blank = derive from the run id.'
+        description: 'Advanced, leave blank. Only used without a Firecrawl key.'
         required: false
         default: ''
 
@@ -97,23 +99,18 @@ jobs:
 
       - name: Check availability
         env:
-          # Venue mode only (see README): each listed cinema is checked for
-          # MOVIE_NAME. TARGET_URL_BASE (the Odyssey IMAX page) is deliberately
-          # not passed, and VENUE_URLS always has a value, so the Odyssey check
-          # never runs. Rakki is read from BookMyShow, Vettri (not on
-          # BookMyShow) from TicketNew. Repo variables VENUE_URLS / MOVIE_NAME
-          # override these.
-          VENUE_URLS: ${{ vars.VENUE_URLS || 'https://in.bookmyshow.com/cinemas/chennai/rakki-cinemas-omr-kelambakkam/buytickets/RAKK,https://ticketnew.com/movies/thiruvallur/vettri-theatres-rgb-laser-chrompet-chennai-c/4891' }}
-          MOVIE_NAME: ${{ vars.MOVIE_NAME || 'doomsday' }}
-          # Scheduled runs have no inputs, so they fall through to the repo
-          # variables (Settings -> Secrets and variables -> Actions -> Variables).
-          # Retarget the checker by editing those - no code change, no push.
+          # What to watch. Each value is taken from the first of these that is
+          # filled in: the Run workflow form (manual runs only), a repository
+          # variable, a repository secret, then the built-in default. Edit the
+          # variables (Settings -> Secrets and variables -> Actions ->
+          # Variables) to change the movie, dates or theatres - no code change.
+          # THEATRE_LINKS was called VENUE_URLS before; that name still works.
+          VENUE_URLS: ${{ github.event.inputs.theatre_links || vars.THEATRE_LINKS || secrets.THEATRE_LINKS || vars.VENUE_URLS || secrets.VENUE_URLS || 'https://in.bookmyshow.com/cinemas/chennai/rakki-cinemas-omr-kelambakkam/buytickets/RAKK,https://ticketnew.com/movies/thiruvallur/vettri-theatres-rgb-laser-chrompet-chennai-c/4891' }}
+          MOVIE_NAME: ${{ github.event.inputs.movie_name || vars.MOVIE_NAME || secrets.MOVIE_NAME || 'doomsday' }}
+          WATCH_DATES: ${{ github.event.inputs.watch_dates || vars.WATCH_DATES || secrets.WATCH_DATES || '2026-12-17' }}
           STOP: ${{ vars.STOP }}
-          # Default: 17 Dec 2026 (Avengers: Doomsday opening). A WATCH_DATES repo
-          # variable or the manual input overrides it.
-          WATCH_DATES: ${{ github.event.inputs.watch_dates || vars.WATCH_DATES || '2026-12-17' }}
-          WATCH_WEEKDAY: ${{ github.event.inputs.weekday || vars.WATCH_WEEKDAY }}
-          DATES_TO_CHECK: ${{ github.event.inputs.dates || vars.DATES_TO_CHECK }}
+          WATCH_WEEKDAY: ${{ vars.WATCH_WEEKDAY }}
+          DATES_TO_CHECK: ${{ vars.DATES_TO_CHECK }}
           BLOCK_ALERT_THRESHOLD: '3'
           # Blank falls back to GITHUB_RUN_ID + attempt, so each hourly run
           # presents a different machine. Set it to a seed printed in an earlier
