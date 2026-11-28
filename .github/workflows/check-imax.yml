@@ -48,7 +48,8 @@ jobs:
     # outside Actions.
     if: ${{ vars.STOP == '' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # Venue mode loads one page per cinema per date, so allow more time.
+    timeout-minutes: 20
 
     steps:
       - uses: actions/checkout@v4
@@ -89,11 +90,17 @@ jobs:
       - name: Check availability
         env:
           TARGET_URL_BASE: ${{ vars.TARGET_URL_BASE }}
+          # Venue mode (see README): when VENUE_URLS is set, TARGET_URL_BASE is
+          # ignored and each listed cinema is checked for MOVIE_NAME.
+          VENUE_URLS: ${{ vars.VENUE_URLS }}
+          MOVIE_NAME: ${{ vars.MOVIE_NAME }}
           # Scheduled runs have no inputs, so they fall through to the repo
           # variables (Settings -> Secrets and variables -> Actions -> Variables).
           # Retarget the checker by editing those - no code change, no push.
           STOP: ${{ vars.STOP }}
-          WATCH_DATES: ${{ github.event.inputs.watch_dates || vars.WATCH_DATES }}
+          # Default: 17 Dec 2026 (Avengers: Doomsday opening). A WATCH_DATES repo
+          # variable or the manual input overrides it.
+          WATCH_DATES: ${{ github.event.inputs.watch_dates || vars.WATCH_DATES || '2026-12-17' }}
           WATCH_WEEKDAY: ${{ github.event.inputs.weekday || vars.WATCH_WEEKDAY }}
           DATES_TO_CHECK: ${{ github.event.inputs.dates || vars.DATES_TO_CHECK }}
           BLOCK_ALERT_THRESHOLD: '3'

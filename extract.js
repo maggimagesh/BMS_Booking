@@ -108,3 +108,87 @@ export function analyseState(state, dateStrs) {
     results
   };
 }
+
+// --- venue (cinema) pages ----------------------------------------------------
+//
+// A cinema page (/cinemas/<city>/<slug>/buytickets/<VENUE>/<YYYYMMDD>) lists
+// every movie, in every language and format, showing at that one cinema on one
+// date. That makes it the right page for "is <movie> bookable at <cinema>":
+// no need to know which of a film's many format-specific event codes the
+// cinema will carry.
+//
+// Its payload lives at venueShowtimesFunctionalApi.queries
+// ["getShowtimesByVenue-<VENUE>-<YYYYMMDD>"]. When the requested date has no
+// shows at this cinema yet, BookMyShow serves TODAY's list instead of an
+// error, so the date the payload is actually for (originalArgs.dateCode) must
+// be compared with the date that was asked for - otherwise a movie showing
+// today would be reported as open on the watched date.
+
+const norm = (s) => String(s ?? '').toLowerCase().replace(/\s+/g, ' ').trim();
+
+/**
+ * @param state         parsed window.__INITIAL_STATE__ of a cinema page
+ * @param requestedDate "YYYYMMDD" date that was requested
+ * @param movieMatch    case-insensitive substring of the movie title, e.g. "doomsday"
+ */
+export function analyseVenueState(state, requestedDate, movieMatch) {
+  const queries = state?.venueShowtimesFunctionalApi?.queries ?? {};
+  const key = Object.keys(queries).find((k) => k.startsWith('getShowtimesByVenue-'));
+  if (!key) return { ok: false, reason: 'no venue showtimes query in page state' };
+
+  const query = queries[key];
+  const data = query?.data;
+  const events = data?.showDetailsTransformed?.Event;
+  if (!data || !Array.isArray(events)) {
+    return { ok: false, reason: 'venue showtimes query has no event list' };
+  }
+
+  let venueName = null;
+  for (const node of walk(state)) {
+    venueName = node.VenueName || node.venueName;
+    if (typeof venueName === 'string' && venueName) break;
+    venueName = null;
+  }
+
+  const servedDate = String(query.originalArgs?.dateCode ||
+    data.showDetailsTransformed?.Date || key.split('-').pop());
+
+  const strip = (data.ShowDatesArray || []).map((d) => ({
+    dateCode: String(d.DateCode), onSale: !d.isDisabled
+  }));
+
+  const base = { ok: true, venueName, servedDate, strip, formats: [] };
+
+  if (servedDate !== requestedDate) {
+    return { ...base, onSale: false,
+      note: `date not open at this cinema yet (page fell back to ${servedDate})` };
+  }
+
+  const want = norm(movieMatch);
+  const formats = [];
+  for (const ev of events) {
+    for (const child of ev.ChildEvents || []) {
+      const title = `${ev.EventTitle || ''} ${child.EventName || ''}`;
+      if (!norm(title).includes(want)) continue;
+      const shows = (child.ShowTimes || []).filter((s) => s.ShowDateCode == null ||
+        String(s.ShowDateCode) === requestedDate);
+      if (shows.length === 0) continue;
+      formats.push({
+        name: child.EventName || ev.EventTitle,
+        eventCode: child.EventCode,
+        language: child.EventLanguage,
+        dimension: child.EventDimension,
+        times: shows.map((s) => s.ShowTime).filter(Boolean)
+      });
+    }
+  }
+
+  return {
+    ...base,
+    onSale: formats.length > 0,
+    formats,
+    note: formats.length > 0
+      ? `ON SALE - ${formats.map((f) => `${f.language || '?'} ${f.dimension || ''}`.trim()).join(', ')}`
+      : 'cinema has shows this date, but not this movie (yet)'
+  };
+}
