@@ -83,6 +83,40 @@ WATCH_DATES=2026-08-15,2026-08-22
 BookMyShow generally exposes only a short booking window. A future date may
 correctly show as unavailable until it enters that window.
 
+## Watch specific cinemas for a movie (venue mode)
+
+Use this when you care about *where*, not just *when*: for example, "tell me
+when Avengers: Doomsday opens at Rakki Cinemas, Kelambakkam and Vettri,
+Chromepet". Instead of a movie page, the checker loads each cinema's own
+BookMyShow page for each watched date and looks for the movie in its list.
+Cinema pages list every language and format, so you do not need to pick an
+event code.
+
+Set these repository variables:
+
+| Variable   | Value |
+| ---------- | ----- |
+| VENUE_URLS | Cinema buytickets URLs, comma-separated, **no trailing date**. |
+| MOVIE_NAME | Part of the movie title, matched case-insensitively, e.g. doomsday. |
+| WATCH_DATES| The dates you want, e.g. 2026-12-18,2026-12-19. |
+
+To find a cinema URL, open BookMyShow, pick your city, open **Cinemas**, select
+the cinema, and copy the address up to the venue code. For example:
+
+~~~
+VENUE_URLS=https://in.bookmyshow.com/cinemas/chennai/rakki-cinemas-omr-kelambakkam/buytickets/RAKK,https://in.bookmyshow.com/cinemas/chennai/<vettri-slug>/buytickets/<CODE>
+MOVIE_NAME=doomsday
+WATCH_DATES=2026-12-18
+~~~
+
+When VENUE_URLS is set, TARGET_URL_BASE is ignored. You get one email per
+cinema per date, listing the languages, formats and show times found. Each run
+makes one request per cinema per date, so keep both lists short.
+
+If BookMyShow has no shows yet for a requested date at that cinema, it serves
+today's list instead; the checker detects that and reports "date not open at
+this cinema yet" rather than a false alert.
+
 ## Configure email alerts with EmailJS
 
 EmailJS delivers both the ticket-open alert and the checker-failure alert.

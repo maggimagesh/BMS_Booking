@@ -6,13 +6,25 @@ import {
   probeClientHints, fixAcceptLanguage, actHuman, rand
 } from './stealth.js';
 import { buildProfile, describeProfile } from './fingerprint.js';
-import { extractInitialState, analyseState } from './extract.js';
+import { extractInitialState, analyseState, analyseVenueState } from './extract.js';
 
 // The event code in this URL is the IMAX 2D event (the-odyssey-imax-2d), so a
 // date going on sale on this page is IMAX going on sale.
 const BASE_URL = (process.env.TARGET_URL_BASE ||
   'https://in.bookmyshow.com/movies/chennai/the-odyssey/buytickets/ET00480917')
   .replace(/\/+$/, '');
+
+// Venue mode: watch specific cinemas for one movie instead of one movie page.
+// VENUE_URLS is a comma-separated list of BookMyShow cinema buytickets URLs
+// without a trailing date, e.g.
+//   https://in.bookmyshow.com/cinemas/chennai/rakki-cinemas-omr-kelambakkam/buytickets/RAKK
+// MOVIE_NAME is matched case-insensitively against the titles listed there,
+// so "doomsday" catches every language and format of Avengers: Doomsday.
+// When VENUE_URLS is set, TARGET_URL_BASE is ignored.
+const VENUE_URLS = (process.env.VENUE_URLS || '')
+  .split(',').map((s) => s.trim().replace(/\/+$/, '').replace(/\/\d{8}$/, ''))
+  .filter(Boolean);
+const MOVIE_NAME = (process.env.MOVIE_NAME || '').trim();
 
 const STATE_FILE = 'state.json';
 const DEBUG_DIR = 'debug';
@@ -176,7 +188,7 @@ function workflowRunUrl() {
 async function notifyBlocked(runs, reason) {
   const runUrl = workflowRunUrl();
   const body = [
-    `The IMAX checker has failed to read the page on ${runs} runs in a row.`,
+    `The BookMyShow checker has failed to read the page on ${runs} runs in a row.`,
     `It is not currently able to tell whether tickets have opened.`,
     ``,
     `Last reason: ${reason}`,
@@ -185,11 +197,11 @@ async function notifyBlocked(runs, reason) {
     `The run's "debug-artifacts" download has a screenshot and the raw HTML of`,
     `exactly what came back.`,
     ``,
-    `Meanwhile, check by hand: ${BASE_URL}`
+    `Meanwhile, check by hand: ${VENUE_URLS.length ? VENUE_URLS.join('\n  ') : BASE_URL}`
   ].join('\n');
 
   try {
-    await sendEmail(TEMPLATE_FAILURE, `IMAX checker is blocked (${runs} runs)`, body);
+    await sendEmail(TEMPLATE_FAILURE, `BookMyShow checker is blocked (${runs} runs)`, body);
     console.log('   failure email sent');
     return true;
   } catch (e) {
@@ -266,7 +278,7 @@ async function launchBrowser(profile) {
  * the fingerprint that was just refused is the one thing guaranteed not to
  * help.
  */
-async function fetchPage() {
+async function fetchPage(url = BASE_URL) {
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     const profile = buildProfile(`${FINGERPRINT_SEED}#${attempt}`);
     console.log(`\n   attempt ${attempt}/${MAX_ATTEMPTS}`);
@@ -290,7 +302,7 @@ async function fetchPage() {
     const page = await context.newPage();
 
     try {
-      const res = await page.goto(BASE_URL, { waitUntil: 'domcontentloaded', timeout: 60000 });
+      const res = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 });
       const status = res?.status() ?? 0;
       await page.waitForTimeout(rand(2500, 4500));
       await actHuman(page, profile);
@@ -360,6 +372,8 @@ async function main() {
   }
   if (PROXY_URL) console.log('Using proxy from PROXY_URL');
 
+  if (VENUE_URLS.length) return runVenueMode(state, watchDates);
+
   console.log(`\nLoading ${BASE_URL}`);
   const fetched = await fetchPage();
 
@@ -423,6 +437,84 @@ async function main() {
     }
   }
 
+  saveState(state);
+  console.log('\nDone.');
+}
+
+// --- venue mode -------------------------------------------------------------
+
+const venueLabel = (url) => url.split('/buytickets/')[0].split('/').pop();
+
+/**
+ * One page load per (cinema, date). Every pair is checked even if an earlier
+ * one could not be read, so a block on one cinema never hides an opening at
+ * the other; the run still counts as blind if any page failed.
+ */
+async function runVenueMode(state, watchDates) {
+  if (!MOVIE_NAME) throw new Error('VENUE_URLS is set but MOVIE_NAME is empty');
+  console.log(`Movie:       "${MOVIE_NAME}"`);
+  console.log(`Cinemas:     ${VENUE_URLS.map(venueLabel).join(', ')}`);
+
+  const failures = [];
+  let first = true;
+
+  for (const venueUrl of VENUE_URLS) {
+    for (const d of watchDates) {
+      const dateCode = urlDate(d);
+      const url = `${venueUrl}/${dateCode}`;
+      if (!first) await new Promise((r) => setTimeout(r, rand(4000, 9000)));
+      first = false;
+
+      console.log(`\nLoading ${url}`);
+      const fetched = await fetchPage(url);
+      if (fetched.blocked) { failures.push(`${venueLabel(venueUrl)}: ${fetched.reason}`); continue; }
+
+      const parsed = extractInitialState(fetched.html);
+      const r = parsed ? analyseVenueState(parsed, dateCode, MOVIE_NAME)
+                       : { ok: false, reason: 'window.__INITIAL_STATE__ not found' };
+      if (!r.ok) { failures.push(`${venueLabel(venueUrl)}: ${r.reason}`); continue; }
+
+      const venue = r.venueName || venueLabel(venueUrl);
+      const label = humanDate(d);
+      const key = `${venueUrl.split('/').pop()}:${dateCode}`;
+      console.log(`${venue} - ${label} -> ${r.note}`);
+      for (const f of r.formats) {
+        console.log(`   ${f.name}: ${f.times.join(', ')}`);
+      }
+
+      if (r.onSale && !state.notified[key]) {
+        const lines = r.formats.map((f) =>
+          `- ${f.language || ''} ${f.dimension || ''}: ${f.times.join(', ')}`.replace(/\s+:/, ':'));
+        await notifyAvailable(
+          `OPEN - ${MOVIE_NAME} at ${venue}, ${label}`,
+          `Tickets matching "${MOVIE_NAME}" are now bookable at ${venue} for ${label}.\n\n` +
+          `${lines.join('\n')}\n\nBook now: ${url}`
+        );
+        state.notified[key] = new Date().toISOString();
+      } else if (r.onSale) {
+        console.log('   already notified - not re-sending');
+      } else if (state.notified[key]) {
+        console.log('   was on sale, no longer - re-arming');
+        delete state.notified[key];
+      }
+    }
+  }
+
+  if (failures.length) {
+    const reason = failures.join('; ');
+    state.consecutiveBlocks++;
+    console.error(`\nCOULD NOT READ ${failures.length} page(s) - ${reason}`);
+    console.error(`Consecutive failed runs: ${state.consecutiveBlocks}`);
+    if (state.consecutiveBlocks >= BLOCK_ALERT_THRESHOLD && !state.blockAlertSent) {
+      state.blockAlertSent = await notifyBlocked(state.consecutiveBlocks, reason);
+    }
+    saveState(state);
+    process.exit(2);
+  }
+
+  if (state.consecutiveBlocks > 0) console.log('\nRecovered - pages readable again.');
+  state.consecutiveBlocks = 0;
+  state.blockAlertSent = false;
   saveState(state);
   console.log('\nDone.');
 }
