@@ -139,7 +139,7 @@ YOUR_BRANCH is usually main or master.
 | Header         | Authorization: Bearer YOUR_FINE_GRAINED_TOKEN |
 | Header         | Accept: application/vnd.github+json |
 | Header         | Content-Type: application/json |
-| Schedule       | Every hour, at a minute like 17 (each run spends Firecrawl credits) |
+| Schedule       | Every hour at minute 0, with the time zone set to yours (for India, Asia/Kolkata gives 12:00 AM, 1:00 AM and so on). Each run spends Firecrawl credits. |
 
 Enable failure notifications in cron-job.org as an extra signal that the GitHub
 API request itself failed. A successful dispatch normally returns a no-content
