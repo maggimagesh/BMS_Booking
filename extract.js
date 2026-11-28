@@ -218,7 +218,11 @@ const TN_RATING = /^(U|UA|A|S)(\d{1,2}\+)?\s*\|/i;
  */
 export function analyseTicketnewVenue(html, text, requestedIso, movieMatch) {
   const h1 = /<h1[^>]*>([\s\S]*?)<\/h1>/i.exec(html || '');
-  const venueName = h1 ? h1[1].replace(/<[^>]+>/g, '').trim() || null : null;
+  // Plain text only: drop tags, then any stray angle brackets, so the name can
+// never carry markup into an alert email.
+  const venueName = h1
+    ? h1[1].replace(/<[^>]*>/g, '').replace(/[<>]/g, '').trim() || null
+    : null;
 
   const all = String(text || '');
   const end = all.search(/Nearby Cinemas/i);
