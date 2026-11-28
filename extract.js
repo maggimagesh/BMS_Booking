@@ -224,7 +224,33 @@ export function analyseTicketnewVenue(html, text, requestedIso, movieMatch) {
   const rawName = h1 ? h1[1].trim() : '';
   const venueName = rawName && !/[<>]/.test(rawName)
     ? rawName.replace(/&amp;/g, '&') : null;
+  return analyseTicketnewListing({
+    venueName, text, requestedIso, movieMatch,
+    dateInStrip: dateChipPresent(html, requestedIso)
+  });
+}
 
+/**
+ * Same as analyseTicketnewVenue, for the markdown Firecrawl returns. The
+ * cinema name is the page's only "# " heading, and the date strip's chips are
+ * links carrying fromdate=<date>, so both survive the conversion.
+ */
+export function analyseTicketnewMarkdown(md, requestedIso, movieMatch) {
+  const h1 = /^#[ \t]+(.+)$/m.exec(md || '');
+  const rawName = h1 ? h1[1].trim() : '';
+  const venueName = rawName && !/[<>]/.test(rawName) ? rawName : null;
+  return analyseTicketnewListing({
+    venueName, text: markdownToText(md), requestedIso, movieMatch,
+    dateInStrip: dateChipPresent(md, requestedIso)
+  });
+}
+
+function dateChipPresent(page, requestedIso) {
+  return new RegExp(`fromdate=${requestedIso}(?![\\d-])`).test(page || '');
+}
+
+// Shared by the browser path and the Firecrawl path.
+function analyseTicketnewListing({ venueName, text, dateInStrip, requestedIso, movieMatch }) {
   const all = String(text || '');
   const end = all.search(/Nearby Cinemas/i);
   const startAt = venueName ? all.indexOf(venueName) : -1;
@@ -244,21 +270,29 @@ export function analyseTicketnewVenue(html, text, requestedIso, movieMatch) {
   }
 
   // A listing for some other day must never count as the watched date.
-  if (!new RegExp(`fromdate=${requestedIso}(?![\\d-])`).test(html)) {
+  if (!dateInStrip) {
     return { ...base, onSale: false,
       note: `date not in this cinema's date strip yet (requested ${requestedIso})` };
   }
 
   const want = norm(movieMatch);
   const formats = [];
+  let listedOnly = false;
   for (let i = 0; i < lines.length; i++) {
     // A movie card starts with its title line, followed by "UA16+ | Tamil".
     if (!TN_RATING.test(lines[i + 1] || '') || !norm(lines[i]).includes(want)) continue;
-    const times = [];
+    const shows = [];
     for (let j = i + 2; j < lines.length; j++) {
       if (TN_RATING.test(lines[j + 1] || '')) break;          // next movie's title
-      if (TN_TIME.test(lines[j])) times.push(lines[j].toUpperCase());
+      if (TN_TIME.test(lines[j])) shows.push({ time: lines[j].toUpperCase(), open: true });
+      // TicketNew lists a show before it sells it: the time is there, with
+      // "No tickets are available for this show" under it. That is not open.
+      else if (/No tickets are available/i.test(lines[j]) && shows.length) {
+        shows[shows.length - 1].open = false;
+      }
     }
+    const times = shows.filter((s) => s.open).map((s) => s.time);
+    if (shows.length && !times.length) listedOnly = true;
     if (times.length) {
       formats.push({ name: lines[i], language: lines[i + 1].split('|')[1]?.trim(), times });
     }
@@ -270,6 +304,92 @@ export function analyseTicketnewVenue(html, text, requestedIso, movieMatch) {
     formats,
     note: formats.length > 0
       ? `ON SALE - ${formats.map((f) => f.name).join(', ')}`
+      : listedOnly
+        ? 'movie listed for this date, but no tickets on sale yet'
+        : 'cinema has shows this date, but not this movie (yet)'
+  };
+}
+
+// --- Firecrawl markdown -----------------------------------------------------
+//
+// Firecrawl (FIRECRAWL_API_KEY) fetches the page from its own servers and
+// returns markdown. These turn that markdown into what the readers above need.
+
+/** Markdown -> the plain lines a browser's innerText would show. */
+export function markdownToText(md) {
+  return String(md || '')
+    .replace(/\\\\\n/g, '\n')                 // "\\" line continuations
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')       // images
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')    // links -> their text
+    .replace(/\\([|\\_*\[\]()#.!-])/g, '$1')  // markdown escapes
+    .replace(/^[ \t]*[-*+][ \t]+/gm, '')         // list bullets
+    .replace(/^#+[ \t]*/gm, '')                   // heading marks
+    .replace(/\*\*/g, '');                        // bold
+}
+
+const BMS_TIME = /^\d{1,2}:\d{2}\s*[AP]M$/i;
+const BMS_MOVIE = /^\[([^\]]+)\]\(https?:\/\/in\.bookmyshow\.com\/movies\//i;
+const BMS_DAY = /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)(\d{2})(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)$/;
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+                'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/**
+ * A BookMyShow cinema page (.../buytickets/<CODE>/<YYYYMMDD>) as Firecrawl
+ * markdown. A date that is not bookable yet redirects to today, so the page
+ * only counts when Firecrawl ended on the requested date AND that date is in
+ * the date strip.
+ *
+ * @param md            Firecrawl markdown
+ * @param finalUrl      Firecrawl metadata.url (where the redirects ended)
+ * @param requestedDate "YYYYMMDD"
+ * @param movieMatch    case-insensitive substring of the movie title
+ * @param pageTitle     Firecrawl metadata.title ("<cinema> | Movie Showtimes ...")
+ */
+export function analyseBmsVenueMarkdown(md, finalUrl, requestedDate, movieMatch, pageTitle) {
+  const rawName = String(pageTitle || '').split(' | ')[0].trim();
+  const venueName = rawName && !/[<>]/.test(rawName) ? rawName : null;
+  const lines = String(md || '').split('\n').map((l) => l.trim()).filter(Boolean);
+
+  const strip = lines.map((l) => BMS_DAY.exec(l)).filter(Boolean);
+  if (!strip.length) {
+    return { ok: false, reason: 'BookMyShow cinema page layout not recognised (no date strip)' };
+  }
+  const base = { ok: true, venueName, formats: [] };
+
+  const landed = /\/(\d{8})\/?(?:[?#]|$)/.exec(finalUrl || '')?.[1];
+  if (landed && landed !== requestedDate) {
+    return { ...base, onSale: false,
+      note: `date not open yet (BookMyShow showed ${landed} instead)` };
+  }
+  const dd = requestedDate.slice(6, 8);
+  const mon = MONTHS[Number(requestedDate.slice(4, 6)) - 1];
+  if (!strip.some((m) => m[2] === dd && m[3] === mon)) {
+    return { ...base, onSale: false,
+      note: `date not in this cinema's date strip yet (requested ${requestedDate})` };
+  }
+
+  const want = norm(movieMatch);
+  const formats = [];
+  let current = null;
+  for (let i = 0; i < lines.length; i++) {
+    const m = BMS_MOVIE.exec(lines[i]);
+    if (m) {
+      current = norm(m[1]).includes(want)
+        ? { name: m[1], language: markdownToText(lines[i + 1] || '').trim(), times: [] }
+        : null;
+      if (current) formats.push(current);
+      continue;
+    }
+    if (current && BMS_TIME.test(lines[i])) current.times.push(lines[i].toUpperCase());
+  }
+  const open = formats.filter((f) => f.times.length);
+
+  return {
+    ...base,
+    onSale: open.length > 0,
+    formats: open,
+    note: open.length > 0
+      ? `ON SALE - ${open.map((f) => f.name).join(', ')}`
       : 'cinema has shows this date, but not this movie (yet)'
   };
 }
