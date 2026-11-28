@@ -161,7 +161,11 @@ tab, and add each of these with **New repository secret**:
 3. Wait a minute, then click the run that appears and open **check**, then
    **Check availability**.
 
-From now on it also runs by itself every hour. You don't need to do anything else.
+From now on it also runs by itself every hour, at half past the hour UTC.
+In India (IST) that is on the hour: 12:00 AM, 1:00 AM, 2:00 AM and so on.
+You don't need to do anything else. GitHub sometimes starts these runs a few
+minutes late; if you need it on the minute, see
+[Starting checks from cron-job.org](docs/ADVANCED.md#starting-checks-from-cron-joborg).
 
 **Want to try a different movie or theatre just once?** Fill in the boxes in
 the **Run workflow** form. Those values are used for that one run only. Your

@@ -7,11 +7,14 @@ name: Check Movie Bookings
 
 on:
   schedule:
-    # Once an hour, at :17. Each run reads one page per theatre per watched
-    # date through Firecrawl (FIRECRAWL_API_KEY), at 1 credit a page: for
-    # example, two theatres and one date is 48 credits a day (see README). Off-round minute because
-    # GitHub's scheduler is busiest, and drops most ticks, on the hour.
-    - cron: '17 * * * *'
+    # Once an hour, at half past the hour UTC. That is on the hour in India
+    # (IST is UTC+5:30): 12:00 AM, 1:00 AM, 2:00 AM and so on. It also keeps
+    # off :00 UTC, when GitHub's scheduler is busiest and drops most ticks.
+    # GitHub can still start a scheduled run some minutes late; cron-job.org
+    # (see docs/ADVANCED.md) starts it on the minute. Each run reads one page
+    # per theatre per watched date through Firecrawl (FIRECRAWL_API_KEY), at
+    # 1 credit a page: two theatres and one date is 48 credits a day.
+    - cron: '30 * * * *'
   workflow_dispatch:
     # Optional one-off values for a manual run. Leave them blank to use the
     # saved settings; scheduled runs always use the saved settings.
