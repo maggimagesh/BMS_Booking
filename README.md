@@ -123,6 +123,30 @@ If BookMyShow has no shows yet for a requested date at that cinema, it serves
 today's list instead; the checker detects that and reports "date not open at
 this cinema yet" rather than a false alert.
 
+TicketNew sometimes lists a show before it sells tickets for it, with "No
+tickets are available for this show" under the time. Those shows do not count
+as open.
+
+### Read the pages through Firecrawl (recommended on GitHub Actions)
+
+BookMyShow and TicketNew refuse GitHub's runners with HTTP 403, whatever the
+browser looks like. With a FIRECRAWL_API_KEY secret set, venue mode fetches
+each cinema page through [Firecrawl](https://www.firecrawl.dev)'s scrape API
+instead, from Firecrawl's servers, and reads the markdown it returns. No
+browser is started, and the browser download step is skipped.
+
+1. Sign up at firecrawl.dev and copy your API key (it starts with `fc-`).
+2. In GitHub, open **Settings → Secrets and variables → Actions → Secrets →
+   New repository secret**, name it `FIRECRAWL_API_KEY`, and paste the key.
+
+Each page costs 1 Firecrawl credit, so a run costs one credit per cinema per
+watched date. The free plan has 1,000 credits a month: two cinemas and one
+date, checked hourly, is 48 a day. Every extra trigger (cron-job.org, manual
+runs) spends credits too. A failed Firecrawl call counts as a failed run, so
+the "checker is blocked" email still covers running out of credits.
+
+Without the secret, the checker uses the local browser as before.
+
 ## Configure email alerts with EmailJS
 
 EmailJS delivers both the ticket-open alert and the checker-failure alert.
@@ -168,6 +192,7 @@ repository.
 | EMAILJS_PUBLIC_KEY          | Yes                     | EmailJS public key. |
 | EMAILJS_PRIVATE_KEY         | Yes                     | EmailJS private key. Keep this private. |
 | PROXY_URL                   | No                      | A residential proxy URL, such as http://user:password@host:port, only if BookMyShow blocks the runner IP. |
+| FIRECRAWL_API_KEY           | No, but recommended     | Firecrawl API key. Venue mode then reads pages through Firecrawl instead of a browser on the runner. See "Read the pages through Firecrawl". |
 
 TO_EMAIL is not a credential, but I still store it as a secret because the
 workflow reads it from the secrets store and it avoids exposing a personal email

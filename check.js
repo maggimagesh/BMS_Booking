@@ -7,7 +7,8 @@ import {
 } from './stealth.js';
 import { buildProfile, describeProfile } from './fingerprint.js';
 import {
-  extractInitialState, analyseState, analyseVenueState, analyseTicketnewVenue
+  extractInitialState, analyseState, analyseVenueState, analyseTicketnewVenue,
+  analyseTicketnewMarkdown, analyseBmsVenueMarkdown
 } from './extract.js';
 
 // The event code in this URL is the IMAX 2D event (the-odyssey-imax-2d), so a
@@ -30,6 +31,15 @@ const VENUE_URLS = (process.env.VENUE_URLS || '')
     .replace(/\/\d{8}$/, ''))
   .filter(Boolean);
 const MOVIE_NAME = (process.env.MOVIE_NAME || '').trim();
+
+// Firecrawl page reader (venue mode). BookMyShow and TicketNew refuse GitHub's
+// runners with HTTP 403 whatever the browser looks like. With an API key set,
+// each cinema page is fetched by Firecrawl's scrape API from Firecrawl's own
+// servers and read from the markdown it returns; no browser is started. Each
+// page costs 1 Firecrawl credit. Without a key, the Playwright browser is used
+// as before.
+const FIRECRAWL_API_KEY = (process.env.FIRECRAWL_API_KEY || '').trim();
+const FIRECRAWL_SCRAPE_URL = 'https://api.firecrawl.dev/v2/scrape';
 
 const STATE_FILE = 'state.json';
 const DEBUG_DIR = 'debug';
@@ -344,6 +354,42 @@ async function fetchPage(url = BASE_URL) {
   }
 }
 
+/**
+ * One Firecrawl scrape. Returns { blocked:false, markdown, finalUrl, title }
+ * or { blocked:true, reason }. maxAge 0 forces a live fetch, never a cached
+ * copy - a cached page could hide the moment booking opens. Not retried: a
+ * failed run is retried by the next scheduled run, and every call costs a
+ * credit.
+ */
+async function fetchViaFirecrawl(url) {
+  try {
+    const res = await fetch(FIRECRAWL_SCRAPE_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${FIRECRAWL_API_KEY}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ url, formats: ['markdown'], onlyMainContent: true, maxAge: 0 }),
+      signal: AbortSignal.timeout(120000)
+    });
+    const body = await res.json().catch(() => null);
+    if (!res.ok || !body?.success) {
+      const why = body?.error || body?.message || res.statusText || 'no details';
+      return { blocked: true, reason: `Firecrawl HTTP ${res.status}: ${String(why).slice(0, 200)}` };
+    }
+    const meta = body.data?.metadata || {};
+    if (meta.statusCode >= 400) {
+      return { blocked: true, reason: `site answered Firecrawl with HTTP ${meta.statusCode}` };
+    }
+    const markdown = body.data?.markdown || '';
+    console.log(`   loaded via Firecrawl (HTTP ${meta.statusCode ?? '?'}, ${markdown.length} chars` +
+      `${meta.url && meta.url !== url ? `, ended at ${meta.url}` : ''})`);
+    return { blocked: false, markdown, finalUrl: meta.url || url, title: meta.title || '' };
+  } catch (e) {
+    return { blocked: true, reason: `Firecrawl request failed: ${e.message}` };
+  }
+}
+
 // --- main -------------------------------------------------------------------
 
 async function main() {
@@ -464,6 +510,7 @@ async function runVenueMode(state, watchDates) {
   if (!MOVIE_NAME) throw new Error('VENUE_URLS is set but MOVIE_NAME is empty');
   console.log(`Movie:       "${MOVIE_NAME}"`);
   console.log(`Cinemas:     ${VENUE_URLS.map(venueLabel).join(', ')}`);
+  console.log(`Page reader: ${FIRECRAWL_API_KEY ? 'Firecrawl API' : 'local browser (no FIRECRAWL_API_KEY)'}`);
 
   const failures = [];
   let first = true;
@@ -477,16 +524,23 @@ async function runVenueMode(state, watchDates) {
       first = false;
 
       console.log(`\nLoading ${url}`);
-      const fetched = await fetchPage(url);
-      if (fetched.blocked) { failures.push(`${venueLabel(venueUrl)}: ${fetched.reason}`); continue; }
-
       let r;
-      if (tn) {
-        r = analyseTicketnewVenue(fetched.html, fetched.text, isoDate(d), MOVIE_NAME);
+      if (FIRECRAWL_API_KEY) {
+        const fc = await fetchViaFirecrawl(url);
+        if (fc.blocked) { failures.push(`${venueLabel(venueUrl)}: ${fc.reason}`); continue; }
+        r = tn
+          ? analyseTicketnewMarkdown(fc.markdown, isoDate(d), MOVIE_NAME)
+          : analyseBmsVenueMarkdown(fc.markdown, fc.finalUrl, dateCode, MOVIE_NAME, fc.title);
       } else {
-        const parsed = extractInitialState(fetched.html);
-        r = parsed ? analyseVenueState(parsed, dateCode, MOVIE_NAME)
-                   : { ok: false, reason: 'window.__INITIAL_STATE__ not found' };
+        const fetched = await fetchPage(url);
+        if (fetched.blocked) { failures.push(`${venueLabel(venueUrl)}: ${fetched.reason}`); continue; }
+        if (tn) {
+          r = analyseTicketnewVenue(fetched.html, fetched.text, isoDate(d), MOVIE_NAME);
+        } else {
+          const parsed = extractInitialState(fetched.html);
+          r = parsed ? analyseVenueState(parsed, dateCode, MOVIE_NAME)
+                     : { ok: false, reason: 'window.__INITIAL_STATE__ not found' };
+        }
       }
       if (!r.ok) { failures.push(`${venueLabel(venueUrl)}: ${r.reason}`); continue; }
 

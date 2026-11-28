@@ -9,6 +9,7 @@
   "scripts": {
     "check": "node check.js",
     "check:local": "node --env-file=.env check.js",
+    "test": "node test/firecrawl-readers.test.mjs",
     "browsers": "playwright install --with-deps chromium && playwright install chrome"
   },
   "dependencies": {

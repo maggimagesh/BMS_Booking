@@ -1,18 +1,18 @@
 # Watches for Avengers: Doomsday bookings opening at Rakki (BookMyShow) and
-# Vettri (TicketNew), or the cinemas in VENUE_URLS, on 17 Dec 2026 (venue mode). The Odyssey IMAX movie-page check is
-# no longer run from here. The file name stays the same so external triggers
+# Vettri (TicketNew), or the cinemas in VENUE_URLS, on 17 Dec 2026 (venue mode),
+# reading the pages through Firecrawl when FIRECRAWL_API_KEY is set. The
+# Odyssey IMAX movie-page check is no longer run from here. The file name stays the same so external triggers
 # (cron-job.org) keep working.
 name: Check IMAX Availability
 
 on:
   schedule:
-    # Every 15 min, on off-round minutes. GitHub's scheduler is best-effort
-    # and silently drops ticks - this workflow missed every scheduled run at
-    # both ':00' and ':07' after being registered. Four ticks an hour means a
-    # dropped one costs 15 minutes instead of a full hour. Round minutes
-    # (:00, :15, :30, :45) are the most contended, so they are avoided.
-    # The job makes exactly ONE request to BookMyShow per run.
-    - cron: '2,17,32,47 * * * *'
+    # Once an hour, at :17. Each run reads one page per cinema per watched
+    # date through Firecrawl (FIRECRAWL_API_KEY), at 1 credit a page: two
+    # cinemas and one date is 48 credits a day, which fits Firecrawl's free
+    # 1,000 credits a month through 17 Dec. Off-round minute because GitHub's
+    # scheduler is busiest, and drops most ticks, on the hour.
+    - cron: '17 * * * *'
   workflow_dispatch:
     inputs:
       watch_dates:
@@ -52,6 +52,10 @@ jobs:
     runs-on: ubuntu-latest
     # Venue mode loads one page per cinema per date, so allow more time.
     timeout-minutes: 20
+    env:
+      # 'true' when the FIRECRAWL_API_KEY secret exists. Pages are then read
+      # through Firecrawl and the browser download below is skipped.
+      HAS_FIRECRAWL: ${{ secrets.FIRECRAWL_API_KEY != '' }}
 
     steps:
       - uses: actions/checkout@v4
@@ -77,6 +81,7 @@ jobs:
 
       # Cache the browser download - ~150 MB, and this job runs often.
       - name: Cache Playwright browsers
+        if: env.HAS_FIRECRAWL != 'true'
         uses: actions/cache@v4
         with:
           path: ~/.cache/ms-playwright
@@ -85,6 +90,7 @@ jobs:
       # Real Google Chrome is the preferred target (better fingerprint parity
       # than bundled Chromium); Chromium is installed as the fallback.
       - name: Install browsers
+        if: env.HAS_FIRECRAWL != 'true'
         run: |
           npx playwright install --with-deps chromium
           npx playwright install chrome || echo "Chrome channel unavailable; using Chromium"
@@ -122,6 +128,10 @@ jobs:
           EMAILJS_PRIVATE_KEY: ${{ secrets.EMAILJS_PRIVATE_KEY }}
           # Optional residential proxy - the real fix if GitHub's IPs get banned.
           PROXY_URL: ${{ secrets.PROXY_URL }}
+          # Read the cinema pages through Firecrawl instead of a browser on
+          # this runner, which both sites refuse with HTTP 403. Get a key at
+          # firecrawl.dev and save it as this repository secret.
+          FIRECRAWL_API_KEY: ${{ secrets.FIRECRAWL_API_KEY }}
         run: node check.js
 
       # Screenshot + HTML of whatever BookMyShow returned when it blocked us.
