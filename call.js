@@ -61,7 +61,10 @@ export function readCallReply(html) {
   const authorised = /Auth?ori[sz]ation OK/i.test(text);
   const started = /Starting Telegram Audio Call/i.test(text);
   // A rejected or missed call still rang the phone, which is all we need.
-  const ok = authorised && started && !/\b(error|busy|failed|not authori[sz]ed)\b/i.test(result);
+  // CallMeBot also answers "Authorization OK" when its own bot is blocked as
+  // a spammer, so a call only counts when the page ends with a Result line.
+  const bad = /\b(error|busy|failed|spam|spammer|not authori[sz]ed)\b/i;
+  const ok = authorised && started && Boolean(result) && !bad.test(result) && !/\bspam/i.test(text);
   return { ok, result, text };
 }
 
@@ -76,7 +79,7 @@ export async function placeCall(settings, text, fetchImpl = fetch) {
     const res = await fetchImpl(url, { signal: AbortSignal.timeout(90000) });
     const reply = readCallReply(await res.text());
     if (!res.ok || !reply.ok) {
-      console.error(`   Telegram call failed (HTTP ${res.status}): ${(reply.result || reply.text).slice(0, 300)}`);
+      console.error(`   Telegram call failed (HTTP ${res.status}). CallMeBot says: ${reply.text.slice(-400)}`);
       return false;
     }
     console.log(`   Telegram call placed${reply.result ? ` - CallMeBot says: ${reply.result}` : ''}`);

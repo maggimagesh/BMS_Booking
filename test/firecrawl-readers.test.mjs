@@ -210,6 +210,10 @@ t('Telegram call: reads the result from the reply page, not its scripts', () => 
   assert.equal(readCallReply(SAMPLE_REPLY('Missed call')).ok, true);
   assert.equal(readCallReply(SAMPLE_REPLY('Line busy')).ok, false);
   assert.equal(readCallReply('<p>Checking Authorization for @x...<p>Error: user not authorized').ok, false);
+  // Authorised and started, but no result: the call never rang.
+  assert.equal(readCallReply(SAMPLE_REPLY('x').replace(/<p><b>Result:.*$/, '')).ok, false);
+  const spam = SAMPLE_REPLY('x').replace(/<p><b>Result:.*$/, '<p>Someone reported CallMeBot as spammer, please add a contact.');
+  assert.equal(readCallReply(spam).ok, false);
 });
 
 t('Telegram call: a failed call never throws', async () => {

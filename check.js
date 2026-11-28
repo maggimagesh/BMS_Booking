@@ -477,7 +477,8 @@ async function testCall() {
     'When bookings open, it will call you like this.');
   if (!ok) {
     console.error('\nThe call did not go through. Check that you sent /start to the CallMeBot bot on ' +
-      'Telegram, that Telegram calls are allowed in its privacy settings, and that CALL_TELEGRAM_USER is right.');
+      'Telegram, that Telegram calls are allowed in its privacy settings, and that CALL_TELEGRAM_USER is right. ' +
+      'If CallMeBot says its bot was reported as a spammer, do what its message on Telegram asks, then test again.');
     process.exit(1);
   }
   console.log('\nYour phone should ring on Telegram within a minute.');

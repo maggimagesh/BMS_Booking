@@ -207,6 +207,11 @@ You get one call per check when bookings newly open, whatever the number of
 theatres, together with the email. On an iPhone the call rings, but the voice
 may not play; the ring is what matters, and the details are in your email.
 
+**If the test call fails:** open the run's log, which shows what CallMeBot
+answered. If CallMeBot sends you a Telegram message saying its bot was
+reported as a spammer, do what that message asks (it names another CallMeBot
+bot to add and message), then run the test call again.
+
 ---
 
 ## How to tell it's working
