@@ -219,7 +219,7 @@ const TN_RATING = /^(U|UA|A|S)(\d{1,2}\+)?\s*\|/i;
 export function analyseTicketnewVenue(html, text, requestedIso, movieMatch) {
   const h1 = /<h1[^>]*>([\s\S]*?)<\/h1>/i.exec(html || '');
   // Plain text only: drop tags, then any stray angle brackets, so the name can
-// never carry markup into an alert email.
+  // never carry markup into an alert email.
   const venueName = h1
     ? h1[1].replace(/<[^>]*>/g, '').replace(/[<>]/g, '').trim() || null
     : null;
