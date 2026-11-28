@@ -48,20 +48,38 @@ export function callUrl(settings, text) {
 }
 
 /**
+ * What CallMeBot's reply page says, as plain text. The page carries
+ * analytics scripts, so drop those before reading it.
+ */
+export function readCallReply(html) {
+  const text = String(html || '')
+    .replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const result = (text.match(/Result:\s*(.*?)\s*(?:End\.|$)/i) || [])[1] || '';
+  const authorised = /Auth?ori[sz]ation OK/i.test(text);
+  const started = /Starting Telegram Audio Call/i.test(text);
+  // A rejected or missed call still rang the phone, which is all we need.
+  const ok = authorised && started && !/\b(error|busy|failed|not authori[sz]ed)\b/i.test(result);
+  return { ok, result, text };
+}
+
+/**
  * Place the call. Never throws: a call that fails must not stop the email or
- * the rest of the run. Returns true when CallMeBot accepted it.
+ * the rest of the run. Returns true when CallMeBot rang the phone.
  */
 export async function placeCall(settings, text, fetchImpl = fetch) {
   const url = callUrl(settings, text);
   if (!url) return false;
   try {
     const res = await fetchImpl(url, { signal: AbortSignal.timeout(90000) });
-    const body = (await res.text()).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
-    if (!res.ok || /\berror\b/i.test(body)) {
-      console.error(`   Telegram call failed (HTTP ${res.status}): ${body.slice(0, 200)}`);
+    const reply = readCallReply(await res.text());
+    if (!res.ok || !reply.ok) {
+      console.error(`   Telegram call failed (HTTP ${res.status}): ${(reply.result || reply.text).slice(0, 300)}`);
       return false;
     }
-    console.log('   Telegram call placed');
+    console.log(`   Telegram call placed${reply.result ? ` - CallMeBot says: ${reply.result}` : ''}`);
     return true;
   } catch (e) {
     console.error(`   Telegram call failed: ${e.message}`);

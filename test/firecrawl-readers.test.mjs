@@ -6,7 +6,7 @@ import {
   analyseTicketnewMarkdown, analyseBmsVenueMarkdown, analyseDistrictMarkdown, titleMatches
 } from '../extract.js';
 import { parseTheatreLinks, parseWatchDates, urlDate, movieKey } from '../config.js';
-import { callSettings, callUrl, placeCall } from '../call.js';
+import { callSettings, callUrl, placeCall, readCallReply } from '../call.js';
 
 const fx = (f) => fs.readFileSync(new URL(`./fixtures/${f}`, import.meta.url), 'utf8');
 const cases = [];
@@ -195,6 +195,23 @@ t('Telegram call: address carries the user and the spoken text, cut at 256', () 
   assert.equal(callUrl({ kind: 'none' }, 'hi'), null);
 });
 
+// The shape of CallMeBot's reply page (from its API docs), with the
+// analytics script its live page carries.
+const SAMPLE_REPLY = (result) =>
+  '<script>window.dataLayer = window.dataLayer || []; function onerror(){} gtag("js", new Date());</script>' +
+  '<font face="Courier New"><p>Checking Authorization for @magesh_k...<br>Using bot: @CallMeBot_API' +
+  '<p>Autorization OK<p>User:@magesh_k<p>Text to speech:hi<p>Converting mp3 file.' +
+  '<p>Starting Telegram Audio Call.<br><br>Checking if line is busy... <p>Script started!' +
+  `\n<p>Script ended before Timeout.\n<p><b>Result: ${result}</b><br><br>End.-</font>`;
+
+t('Telegram call: reads the result from the reply page, not its scripts', () => {
+  const rang = readCallReply(SAMPLE_REPLY('Call Rejected by user'));
+  assert.equal(rang.ok, true); assert.equal(rang.result, 'Call Rejected by user');
+  assert.equal(readCallReply(SAMPLE_REPLY('Missed call')).ok, true);
+  assert.equal(readCallReply(SAMPLE_REPLY('Line busy')).ok, false);
+  assert.equal(readCallReply('<p>Checking Authorization for @x...<p>Error: user not authorized').ok, false);
+});
+
 t('Telegram call: a failed call never throws', async () => {
   const s = { kind: 'telegram', user: '@magesh_k' };
   const quiet = console.error; console.error = () => {};
@@ -205,7 +222,7 @@ t('Telegram call: a failed call never throws', async () => {
   } finally { console.error = quiet; }
   const log = console.log; console.log = () => {};
   try {
-    assert.equal(await placeCall(s, 'hi', async () => new Response('<p>Calling @magesh_k</p>')), true);
+    assert.equal(await placeCall(s, 'hi', async () => new Response(SAMPLE_REPLY('Call Rejected by user'))), true);
   } finally { console.log = log; }
   assert.equal(await placeCall({ kind: 'none' }, 'hi', async () => { throw new Error('should not call'); }), false);
 });
