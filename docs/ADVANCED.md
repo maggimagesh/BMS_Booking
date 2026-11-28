@@ -46,6 +46,7 @@ credits, leaves `state.json` alone and doesn't count toward the warning email.
 | `FIRECRAWL_API_KEY` | secret | Reads pages through Firecrawl. Without it, a browser on the GitHub runner is used, which the ticket sites usually block, and District pages are not read at all. |
 | `TO_EMAIL` | secret | Where alerts go. |
 | `EMAILJS_SERVICE_ID`, `EMAILJS_TEMPLATE_ID`, `EMAILJS_FAILURE_TEMPLATE_ID`, `EMAILJS_PUBLIC_KEY`, `EMAILJS_PRIVATE_KEY` | secrets | EmailJS sending details. Both templates use `{{to_email}}`, `{{subject}}` and `{{message}}`. |
+| `CALL_TELEGRAM_USER` | secret | Optional. Telegram username (`@name`) or Telegram number with the country code. When set, each run that finds a new opening places one free Telegram voice call through CallMeBot (`call.js`), after the email. A failed call is logged and never stops the email or the run. The Run workflow form's **Test call** box (`TEST_CALL=true`) places only a test call: no page is read and `state.json` is unchanged. |
 | `PROXY_URL` | secret | Proxy for the browser mode only. |
 
 The theatre links are tidied and checked by `config.js` before anything is
@@ -60,6 +61,7 @@ email.
 | ---- | ------------ |
 | `check.js` | Runs a check: reads the settings, loads each page, decides, emails, updates `state.json`. |
 | `config.js` | Reads and checks the movie, dates and theatre links. |
+| `call.js` | The optional Telegram call. |
 | `extract.js` | Reads BookMyShow, TicketNew and District pages. |
 | `state.json` | Which alerts were already sent and how many checks in a row failed. The workflow commits it after every run. Don't delete it unless you want to reset that record. |
 | `stealth.js`, `fingerprint.js` | Browser mode only (no Firecrawl key). |

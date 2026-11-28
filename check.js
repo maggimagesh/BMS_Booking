@@ -11,6 +11,7 @@ import {
   analyseTicketnewMarkdown, analyseBmsVenueMarkdown, analyseDistrictMarkdown
 } from './extract.js';
 import { parseWatchDates, parseTheatreLinks, urlDate, movieKey } from './config.js';
+import { callSettings, describeCall, placeCall } from './call.js';
 
 // What to watch. All three come from the repository's settings (the workflow
 // passes them in); nothing is built in, so a run with one missing stops and
@@ -44,6 +45,11 @@ const DEBUG_DIR = 'debug';
 // "set means stopped" is the rule you can remember at 2am. Delete or blank it
 // to resume.
 const STOP = (process.env.STOP || '').trim();
+
+// Optional Telegram call when bookings open (call.js). TEST_CALL=true (the
+// "Test call" box on the Run workflow form) only rings you and checks nothing.
+const CALL = callSettings(process.env);
+const TEST_CALL = /^true$/i.test((process.env.TEST_CALL || '').trim());
 
 // Which weekday to watch, as a name ("monday") or a number (0=Sunday..6=Saturday).
 const WEEKDAY_NAMES = ['sunday', 'monday', 'tuesday', 'wednesday',
@@ -374,6 +380,8 @@ async function main() {
     return;
   }
 
+  if (TEST_CALL) return testCall();
+
   const setup = checkSetup();
   if (setup.problems.length) return stopForSetup(setup.problems);
   const { watchDates } = setup;
@@ -454,6 +462,27 @@ function stopForSetup(problems) {
   process.exit(1);
 }
 
+/** "Test call" run: ring the phone once, check no theatre, spend no credits. */
+async function testCall() {
+  console.log('TEST CALL - no theatre is checked and no Firecrawl credits are used.');
+  if (CALL.kind === 'none') {
+    console.error(CALL.problem ||
+      'CALL_TELEGRAM_USER is not set. Add it as a repository secret with your Telegram username ' +
+      '(Settings -> Secrets and variables -> Actions -> Secrets -> New repository secret). See the README.');
+    if (process.env.GITHUB_ACTIONS) console.log('::error title=Test call::Telegram call is not set up - see the log.');
+    process.exit(1);
+  }
+  const ok = await placeCall(CALL,
+    'Hello. This is a test call from your movie booking checker. ' +
+    'When bookings open, it will call you like this.');
+  if (!ok) {
+    console.error('\nThe call did not go through. Check that you sent /start to the CallMeBot bot on ' +
+      'Telegram, that Telegram calls are allowed in its privacy settings, and that CALL_TELEGRAM_USER is right.');
+    process.exit(1);
+  }
+  console.log('\nYour phone should ring on Telegram within a minute.');
+}
+
 // --- checking theatres ------------------------------------------------------
 
 const SITE_NAMES = { bms: 'BookMyShow', tn: 'TicketNew', district: 'District' };
@@ -485,11 +514,14 @@ async function runVenueMode(state, watchDates) {
   console.log(missingEmail.length
     ? `Email:       NOT SET UP - missing ${missingEmail.join(', ')}. You will not get an email.`
     : 'Email:       set up');
+  console.log(`Phone call:  ${describeCall(CALL)}`);
 
   // A link that can't be used is a setup problem, not a failed check: the
   // usable theatres are still checked, and the bad link is reported at the end
   // without counting toward the "checker is blocked" email.
   const failures = [];
+  const opened = [];        // new openings this run, for the one phone call
+  const emailErrors = [];
   let first = true;
 
   for (const theatre of THEATRES) {
@@ -539,12 +571,19 @@ async function runVenueMode(state, watchDates) {
           `- ${f.language || ''} ${f.dimension || ''}: ${f.times.join(', ')}`.replace(/\s+:/, ':'));
         // Name the movie as the site lists it, not as it was typed.
         const title = [...new Set(r.formats.map((f) => f.name))].join(' / ') || MOVIE_NAME;
-        await notifyAvailable(
-          `OPEN - ${title} at ${venue}, ${label}`,
-          `Tickets matching "${MOVIE_NAME}" are now bookable at ${venue} for ${label}.\n\n` +
-          `${lines.join('\n')}\n\nBook now: ${url}`
-        );
-        state.notified[key] = new Date().toISOString();
+        opened.push({ title, venue, label });
+        try {
+          await notifyAvailable(
+            `OPEN - ${title} at ${venue}, ${label}`,
+            `Tickets matching "${MOVIE_NAME}" are now bookable at ${venue} for ${label}.\n\n` +
+            `${lines.join('\n')}\n\nBook now: ${url}`
+          );
+          state.notified[key] = new Date().toISOString();
+        } catch (e) {
+          // Not remembered as sent, so the next run emails (and calls) again.
+          console.error(`   alert email could not be sent: ${e.message}`);
+          emailErrors.push(e);
+        }
       } else if (r.onSale) {
         console.log('   already emailed about this - not sending again');
       } else if (state.notified[key]) {
@@ -553,6 +592,18 @@ async function runVenueMode(state, watchDates) {
       }
     }
   }
+
+  // One call per run, however many theatres opened, placed whether or not
+  // the email went out.
+  if (opened.length && CALL.kind !== 'none') {
+    const o = opened[0];
+    const more = opened.length > 1 ? ` and ${opened.length - 1} more` : '';
+    await placeCall(CALL,
+      `Wake up! Bookings are open for ${o.title} at ${o.venue} on ${o.label}${more}. ` +
+      'Check your email and book now.');
+  }
+  // Tickets are open but the email failed: fail the run, as before, so it shows red.
+  if (emailErrors.length) throw emailErrors[0];
 
   if (failures.length) {
     const reason = failures.join('; ');

@@ -6,6 +6,7 @@ import {
   analyseTicketnewMarkdown, analyseBmsVenueMarkdown, analyseDistrictMarkdown, titleMatches
 } from '../extract.js';
 import { parseTheatreLinks, parseWatchDates, urlDate, movieKey } from '../config.js';
+import { callSettings, callUrl, placeCall } from '../call.js';
 
 const fx = (f) => fs.readFileSync(new URL(`./fixtures/${f}`, import.meta.url), 'utf8');
 const cases = [];
@@ -176,9 +177,42 @@ t('Dates: year-first and day-first, sorted, bad ones explained', () => {
   assert.throws(() => parseWatchDates('Dec 17'), /not a date/);
 });
 
+t('Telegram call: username, number and bad values', () => {
+  assert.deepEqual(callSettings({}), { kind: 'none' });
+  assert.deepEqual(callSettings({ CALL_TELEGRAM_USER: ' magesh_k ' }), { kind: 'telegram', user: '@magesh_k' });
+  assert.deepEqual(callSettings({ CALL_TELEGRAM_USER: '@magesh_k' }), { kind: 'telegram', user: '@magesh_k' });
+  assert.deepEqual(callSettings({ CALL_TELEGRAM_USER: '+91 98765 43210' }), { kind: 'telegram', user: '+919876543210' });
+  const bad = callSettings({ CALL_TELEGRAM_USER: '9876543210' });
+  assert.equal(bad.kind, 'none'); assert.match(bad.problem, /country code/);
+});
+
+t('Telegram call: address carries the user and the spoken text, cut at 256', () => {
+  const u = new URL(callUrl({ kind: 'telegram', user: '@magesh_k' }, 'Bookings are open & go'));
+  assert.equal(u.origin + u.pathname, 'https://api.callmebot.com/start.php');
+  assert.equal(u.searchParams.get('user'), '@magesh_k');
+  assert.equal(u.searchParams.get('text'), 'Bookings are open & go');
+  assert.equal(new URL(callUrl({ kind: 'telegram', user: '@a_bcde' }, 'x'.repeat(400))).searchParams.get('text').length, 256);
+  assert.equal(callUrl({ kind: 'none' }, 'hi'), null);
+});
+
+t('Telegram call: a failed call never throws', async () => {
+  const s = { kind: 'telegram', user: '@magesh_k' };
+  const quiet = console.error; console.error = () => {};
+  try {
+    assert.equal(await placeCall(s, 'hi', async () => { throw new Error('offline'); }), false);
+    assert.equal(await placeCall(s, 'hi', async () => new Response('Error: user not authorized', { status: 200 })), false);
+    assert.equal(await placeCall(s, 'hi', async () => new Response('nope', { status: 500 })), false);
+  } finally { console.error = quiet; }
+  const log = console.log; console.log = () => {};
+  try {
+    assert.equal(await placeCall(s, 'hi', async () => new Response('<p>Calling @magesh_k</p>')), true);
+  } finally { console.log = log; }
+  assert.equal(await placeCall({ kind: 'none' }, 'hi', async () => { throw new Error('should not call'); }), false);
+});
+
 let failed = 0;
 for (const [name, fn] of cases) {
-  try { fn(); console.log(`ok   ${name}`); }
+  try { await fn(); console.log(`ok   ${name}`); }
   catch (e) { failed++; console.log(`FAIL ${name}\n     ${e.message}`); }
 }
 console.log(`\n${cases.length - failed}/${cases.length} passed`);

@@ -31,6 +31,11 @@ on:
         description: 'Theatre page link(s) from BookMyShow, TicketNew or District, comma-separated (blank = your THEATRE_LINKS setting)'
         required: false
         default: ''
+      test_call:
+        description: 'Test call: only ring my phone on Telegram, check nothing (needs CALL_TELEGRAM_USER)'
+        type: boolean
+        required: false
+        default: false
       fingerprint_seed:
         description: 'Advanced, leave blank. Only used without a Firecrawl key.'
         required: false
@@ -131,6 +136,9 @@ jobs:
           # this runner, which both sites refuse with HTTP 403. Get a key at
           # firecrawl.dev and save it as this repository secret.
           FIRECRAWL_API_KEY: ${{ secrets.FIRECRAWL_API_KEY }}
+          # Optional free Telegram call when bookings open (see README).
+          CALL_TELEGRAM_USER: ${{ secrets.CALL_TELEGRAM_USER }}
+          TEST_CALL: ${{ github.event.inputs.test_call }}
         run: node check.js
 
       # Screenshot + HTML of whatever BookMyShow returned when it blocked us.
